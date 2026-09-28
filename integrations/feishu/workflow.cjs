@@ -1,5 +1,6 @@
 const {key}=require('./store.cjs');
 const {canGenerateDraft,canGenerateReviewedDraft}=require('./writing-policy.cjs');
+const {resolveSelectedCompany}=require('./company-match-identity.cjs');
 function validateInput(input){
   const h=input?.handoff,s=h?.snapshot;
   if(!input.companyId||h?.schemaVersion!=='1.0'||!h.task?.taskId||!h.task?.title||!s?.documentVersion||!s.reportId||!s.checksum||!Number.isFinite(Date.parse(s.generatedAt))||!Array.isArray(h.requirements)||!Array.isArray(h.warnings)||!Array.isArray(h.evidence))throw new Error('invalid_handoff');
@@ -51,6 +52,8 @@ function createWorkflow({store,assess,normalizeInput=input=>input,clock=Date.now
       if(!action.eventId||!['follow','defer','decline','write','continue','retry','page'].includes(action.action))throw new Error('invalid_action');
       const p=store.getProject(action.projectId);
       if(!p||!p.current||action.version!==p.version)throw new Error('stale_card');
+       const selectedCompanyId=resolveSelectedCompany(p.input?.companyMatchCard)?.companyId??p.input?.companyMatchCard?.selectedCompanyId;
+       if(action.action!=='page'&&selectedCompanyId&&selectedCompanyId!==p.companyId)throw new Error('company_assessment_mismatch');
       if(p.input?.sourceMessage?.status==='edited_requires_review'&&['follow','write','continue','retry'].includes(action.action))throw new Error('source_message_edited');
       if(!p.messageId||action.messageId!==p.messageId)throw new Error('message_mismatch');
       if(action.cardKey!==key(p.input,p.assessment))throw new Error('stale_card');

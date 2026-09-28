@@ -5,6 +5,8 @@ const group=(elements,color='grey-50')=>({tag:'column_set',flex_mode:'none',back
 const label={follow:'建议跟进',review:'暂缓，待核实',reject:'不建议投标'};
 const human={follow:'已确认跟进',defer:'暂缓',decline:'不投'};
 const {buildDecisionBrief}=require('./decision-brief.cjs');
+const {scoreQualification}=require('./qualification-score.cjs');
+const {resolveSelectedCompany,isCurrentPersonnelScore}=require('./company-match-identity.cjs');
 const {canGenerateDraft,canGenerateReviewedDraft}=require('./writing-policy.cjs');
 const {cardAction}=require('./card-actions.cjs');
 const writingPortalBehavior=bidType=>({type:'open_url',default_url:'https://yibiao.pro',pc_url:`yibiao://new-bid${bidType?`?type=${bidType}`:''}`});
@@ -18,10 +20,11 @@ function companyMatchGroup(p,cardKey,review){
  const state=p.input?.companyMatchCard,audit=p.input?.handoff?.companyMatch;
  const companies=Array.isArray(state?.companies)?state.companies.filter(company=>company?.enabled!==false&&company?.companyId&&company?.companyName&&company?.profileVersion):[];
  if(!state||!companies.length||!p.messageId)return null;
- const selected=companies.find(company=>company.companyId===state.selectedCompanyId)??(companies.length===1?companies[0]:null);
+ const selected=resolveSelectedCompany(state);
  const base={projectId:p.id,version:p.version,cardKey,taskId:state.taskId,runId:state.runId,documentVersion:state.documentVersion,scopeType:state.scopeType,scopeId:state.scopeId,sourceCardMessageId:p.messageId};
  const counts=audit?.counts??{};
- const summary=`**🏢 匹配公司**\n当前公司：${escapeText(selected?.companyName??'待选择')}\n档案版本：${escapeText(selected?.profileVersion??'待选择')}\n同步状态：${audit?.syncStatus==='synced'?'已同步':'待核验'}；资格匹配 ${Number(counts.profileEvidenceSatisfied??0)+Number(counts.humanConfirmedCurrent??0)+Number(counts.humanConfirmedReused??0)}/${Number(audit?.qualificationCount??0)}；待核验 ${Number(counts.pendingReview??0)}；明确缺口 ${Number(counts.gaps??0)}`;
+ const auditCurrent=selected&&audit?.companyId===selected.companyId&&audit?.profileVersion===selected.profileVersion&&state.taskId===p.input?.handoff?.task?.taskId&&String(state.documentVersion)===String(p.input?.handoff?.snapshot?.documentVersion);
+ const summary=`**🏢 匹配公司**\n当前公司：${escapeText(selected?.companyName??'待选择')}\n档案版本：${escapeText(selected?.profileVersion??'待选择')}\n${auditCurrent&&audit?.syncStatus==='synced'?'档案与项目资格匹配已同步':selected?'档案已载入；项目资格匹配待生成':'请选择匹配公司'}${auditCurrent?`；资格匹配 ${Number(counts.profileEvidenceSatisfied??0)+Number(counts.humanConfirmedCurrent??0)+Number(counts.humanConfirmedReused??0)}/${Number(audit?.qualificationCount??0)}；待核验 ${Number(counts.pendingReview??0)}；明确缺口 ${Number(counts.gaps??0)}`:''}`;
  const elements=[md(summary)];
  if(companies.length>1){
   const options=companies.map(company=>({text:{tag:'plain_text',content:String(company.companyName).slice(0,100)},value:companyMarker({...base,companyId:company.companyId,companyProfileVersion:company.profileVersion})}));
@@ -36,7 +39,7 @@ function companyMatchGroup(p,cardKey,review){
   elements.push(md(`**公司匹配复核**\n已核验 ${Number(currentReview.counts?.confirmed??0)}；待核验 ${Number(currentReview.counts?.pending??0)}；明确缺口 ${Number(currentReview.counts?.gaps??0)}；不适用 ${Number(currentReview.counts?.notApplicable??0)}\n\n${bullet(rows)}${(currentReview.items?.length??0)>ordered.length?'\n• 其余项目请在预读报告中查看。':''}`));
  }
  if(selected)elements.push({tag:'button',type:currentReview?'primary_filled':'default',text:{tag:'plain_text',content:currentReview?'刷新公司匹配复核':'查看公司匹配复核'},behaviors:[{type:'callback',value:cardAction('company_match.review',{...base,companyId:selected.companyId,companyProfileVersion:selected.profileVersion})}]});
- return group(elements,audit?.syncStatus==='synced'?'blue-50':'orange-50');
+ return group(elements,auditCurrent&&audit?.syncStatus==='synced'?'blue-50':'orange-50');
 }
 function baseCard(title,template,elements){return{schema:'2.0',config:{update_multi:true,width_mode:'default',enable_forward:false},header:{title:{tag:'plain_text',content:title.slice(0,120)},template},body:{direction:'vertical',vertical_spacing:'12px',padding:'12px',elements}};}
 function buildCard(p,writing,page=0,options={}){
@@ -71,12 +74,39 @@ function buildCard(p,writing,page=0,options={}){
   const decisionStatus=human[p.humanDecision]??'等待员工判断';
   const decisionStyle={follow:['✅','green-50'],defer:['⏸️','orange-50'],decline:['⛔','red-50']}[p.humanDecision]??['🟠','orange-50'];
   const companyGroup=companyMatchGroup(p,cardKey,options.companyMatchReview);
-  return baseCard(`${label[decision]??label.review} · ${h.task.title}`,decision==='follow'?'green':decision==='reject'?'red':'orange',[
-    group([md(`**${escapeText(brief.title)}**\n判标主体：${escapeText(brief.company)}\n**资格结论：${escapeText(brief.eligibility)}**\n**商务判断：${escapeText(brief.commercial)}**\n投标截止：${escapeText(brief.deadline)}`)],decision==='follow'?'green-50':decision==='reject'?'red-50':'orange-50'),
-    group([md(`**一票否决检查**\n🔴 明确不满足 ${brief.gateCounts.notSatisfied}\n🟠 待核验 ${brief.gateCounts.review}\n🟢 已核验满足 ${brief.gateCounts.satisfied}\n\n**关键参数**\n${bullet(brief.facts.map(fact=>`${fact.label}：${fact.value}`))}`)]),
-    group([md(`**主要风险**\n${bullet(brief.risks)}\n\n**下一步（最多3项）**\n${bullet(brief.actions)}`)]),
+  const qualification=p.input?.companyMatchCard?scoreQualification(p,now):null;
+  const state=p.input?.companyMatchCard;
+  const selected=resolveSelectedCompany(state);
+  const selectedCompanyId=selected?.companyId??state?.selectedCompanyId;
+  const companyMismatch=Boolean(selectedCompanyId&&p.companyId&&p.companyId!==selectedCompanyId);
+  if(companyMismatch){
+    draftAction.disabled=true;
+    draftAction.disabled_tips={tag:'plain_text',content:'当前匹配公司与判标主体不同，须先生成该公司的独立审查'};
+    for(const element of writingElements)if(element.tag==='button')element.disabled=true;
+  }
+  const rawPersonnel=p.input?.personnelScore;
+  const personnel=isCurrentPersonnelScore(rawPersonnel,h,state,selected)?rawPersonnel:null;
+  const personnelError=!personnel&&selected?({unauthorized:'认证失败，请检查预读服务凭证',timeout:'请求超时，稍后重试',unavailable:'服务暂不可用，稍后重试',stale:'返回数据版本过期，等待刷新',not_ready:'当前公司尚未生成人员评分'})[p.input?.personnelScoreError?.code]:null;
+  const personnelRows=personnel?.items?.slice(0,5).map(item=>{
+    const certificates=item.requiredCertificates?.length?item.requiredCertificates.join('／'):'具体人员及证书待人工核对';
+    const lead=item.status==='certificate_lead'?'证书已录入有效；社保与任职等项目条件另核':item.status==='no_certificate_lead'?'台账未找到对应有效证书':'人员配置需按项目条件核对';
+    const dimension=item.sourceDimension==='technical'?'技术':item.sourceDimension==='commercial'?'商务':'评分';
+    const requirement=item.requirementText||certificates;
+    return `${escapeText(item.criterion)}｜${dimension}最高 ${item.maximumScore} 分；有效证书匹配 ${item.candidateScore??0} 分；${lead}\n条件：${escapeText(requirement)}${item.page?`（PDF 第${item.page}页）`:''}\n材料：${escapeText(item.requiredMaterials||'以招标文件为准，待核对')}`;
+  })??[];
+  const personnelAdvice=personnel&&personnel.maximumScore>0?(personnel.candidateScore/personnel.maximumScore>=0.5?'人员证书匹配有跟进价值；核对社保与任职等项目条件':'有效证书匹配不足；核对可补证书和团队配置'):'待读取具体人员评分条件';
+  const personnelGroup=group([md(personnel?`**👥 人员资质与得分机会**\n人员评分上限 ${personnel.maximumScore} 分；已录入有效证书匹配 ${personnel.candidateScore} 分；项目实际得分待按招标条件核算。\n**跟进判断：${personnelAdvice}**\n\n${bullet(personnelRows)}${personnel.items?.length>personnelRows.length?'\n• 其余人员项见预读报告。':''}\n\n营业执照、财务、税收和社保按前期跟进默认具备，投标前仍须核验材料。特殊硬资格与废标条款照常单独审查。`:personnelError?`**👥 人员资质与得分机会**\n人员评分同步失败：${personnelError}。暂不据此判断得分。`:'**👥 人员资质与得分机会**\n当前公司或文件版本的人员评分尚未同步，暂不据此判断得分。')],'blue-50');
+  const personnelLead=personnel&&personnel.maximumScore>0?`有效证书匹配 ${personnel.candidateScore}/${personnel.maximumScore} 分`:personnelError?'人员评分同步失败':'人员评分待同步';
+  const followAdvice=qualification?.verdict==='reject'?'不建议投标，先核实资格或截止时间':qualification?.verdict==='gap'?'暂缓，先处理特殊资格缺口':qualification?.verdict!=='follow'?'暂缓，先核验资格、文件与截止时间':personnel?.maximumScore>0?(personnel.candidateScore/personnel.maximumScore>=0.5?'建议继续跟进，核对项目附加条件后再定投标':'暂缓，先补关键人员得分条件'):'暂缓，等待人员评分和资格条件核对';
+  const eligibility=companyMismatch?qualification?.label??'待核验':brief.eligibility;
+  const decisionDisplay=companyMismatch?'当前公司尚未独立判标':decisionStatus;
+  return baseCard(`${qualification?'投标决策':label[decision]??label.review} · ${h.task.title}`,qualification?'blue':decision==='follow'?'green':decision==='reject'?'red':'orange',[
+    group([md(`${qualification?`**🏢 前期跟进判断：${escapeText(followAdvice)}**\n匹配公司：${escapeText(selected?.companyName??'待选择')}；${escapeText(personnelLead)}\n通用材料按前期跟进假定具备，投标前仍须核验；特殊硬资格与废标项以文件审查为准。\n\n`:''}**${escapeText(brief.title)}**\n${companyMismatch?`当前审查主体：${escapeText(selected?.companyName??'待核验')}（原判标主体的审查不适用于此公司）`:`判标主体：${escapeText(brief.company)}`}\n**${companyMismatch?'当前公司资格复核':qualification?'原规则审查':'资格结论'}：${escapeText(eligibility)}**\n**商务判断：${escapeText(brief.commercial)}**\n投标截止：${escapeText(brief.deadline)}`)],qualification?'blue-50':decision==='follow'?'green-50':decision==='reject'?'red-50':'orange-50'),
+    personnelGroup,
+    group([md(`${companyMismatch?'**一票否决检查**\n当前公司尚未完成独立规则审查；原判标主体的检查结果不计入此卡。':`**一票否决检查**\n🔴 明确不满足 ${brief.gateCounts.notSatisfied}\n🟠 待核验 ${brief.gateCounts.review}\n🟢 已核验满足 ${brief.gateCounts.satisfied}`}\n\n**关键参数**\n${bullet(brief.facts.map(fact=>`${fact.label}：${fact.value}`))}`)]),
+    group([md(companyMismatch?'**主要风险**\n当前公司尚未完成独立判标，须核对特殊硬资格、废标条款和证明材料。\n\n**下一步**\n请先生成当前公司的完整规则审查，再决定跟进或写标。':`**主要风险**\n${bullet(brief.risks)}\n\n**下一步（最多3项）**\n${bullet(brief.actions)}`)]),
     ...(companyGroup?[companyGroup]:[]),
-    group([md(`**📌 处理决定**\n${decisionStyle[0]} **${decisionStatus}**`),button('follow','确认跟进','primary_filled',false,'fill'),button('defer','暂缓','default',false,'fill'),button('decline','不投','danger',false,'fill')],decisionStyle[1]),
+    group([md(`**📌 处理决定**\n${companyMismatch?'🟠':decisionStyle[0]} **${decisionDisplay}**`),button('follow','确认跟进','primary_filled',companyMismatch,'fill'),button('defer','暂缓','default',companyMismatch,'fill'),button('decline','不投','danger',companyMismatch,'fill')],companyMismatch?'orange-50':decisionStyle[1]),
     group([md(`**辅助信息**${writingText}\n文件版本：${escapeText(p.version)}；结论含待核实项时，不能视为已具备投标资格。`),...reviewHelp,...links,draftAction,writingPortalButton(),...writingElements])
   ]);
 }

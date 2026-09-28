@@ -1,10 +1,11 @@
-import { spawn } from 'node:child_process';
+import { fork, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import * as nodeFs from 'node:fs';
+import { copyFile, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import chardet from 'chardet';
 import * as cheerio from 'cheerio';
@@ -27,6 +28,13 @@ const ZIP_LOCAL_FILE_HEADER = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
 const OLE_COMPOUND_HEADER = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
 const MARKDOWN_IMAGE_PATTERN = /!\[(?<alt>[^\]]*)\]\((?<target><[^>]+>|[^)\s]+)(?<title>\s+"[^"]*")?\)/gi;
 const SPREADSHEET_TABLE_CHUNK_ROWS = 200;
+const MAX_SPREADSHEET_BYTES = 30 * 1024 * 1024;
+const MAX_SPREADSHEET_SHEETS = 20;
+const MAX_SPREADSHEET_ROWS = 10000;
+const MAX_SPREADSHEET_COLUMNS = 200;
+const MAX_SPREADSHEET_CELLS = 200000;
+const MAX_SPREADSHEET_OUTPUT_CHARS = 10 * 1024 * 1024;
+const SPREADSHEET_TIMEOUT_MS = 45000;
 const PDF_POINT_TOLERANCE = 2.5;
 const PDF_GRID_MIN_LINE_LENGTH = 12;
 const PDF_GRID_MIN_WIDTH = 40;
@@ -116,7 +124,8 @@ export async function convertPathToMarkdown(inputPath, options = {}) {
     return convertLegacyWordFile(resolvedPath, includeImages, imageResolver);
   }
   if (format === 'spreadsheet') {
-    return convertSpreadsheetFile(resolvedPath);
+    const { markdown } = await convertSpreadsheetInChild(resolvedPath);
+    return markdown;
   }
 
   throw new ConversionError('unsupported_format', '不支持的文件格式', {
@@ -188,17 +197,45 @@ async function convertMarkdownFile(inputPath, includeImages, imageResolver) {
   return ensureTrailingNewline(text.trimEnd());
 }
 
-async function convertSpreadsheetFile(inputPath) {
+export async function convertSpreadsheetInChild(inputPath) {
+  const { size } = await stat(inputPath);
+  if (size > MAX_SPREADSHEET_BYTES) throw new ConversionError('spreadsheet_too_large', 'Excel 文件超过 30 MB，请拆分后导入', { inputPath });
+  return new Promise((resolve, reject) => {
+    const child = fork(fileURLToPath(new URL('./spreadsheet-worker.mjs', import.meta.url)), [inputPath], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      execArgv: ['--max-old-space-size=256'],
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+      windowsHide: true,
+    });
+    let settled = false;
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.kill();
+      if (error) reject(error); else resolve(value);
+    };
+    const timer = setTimeout(() => finish(new ConversionError('spreadsheet_timeout', 'Excel 解析超时，请检查文件范围并拆分后重试', { inputPath })), SPREADSHEET_TIMEOUT_MS);
+    child.once('message', result => result?.ok
+      ? finish(null, { markdown: result.markdown, pid: child.pid })
+      : finish(new ConversionError(result?.code || 'spreadsheet_parse_failed', result?.message || 'Excel 解析失败', { inputPath })));
+    child.once('error', error => finish(new ConversionError('spreadsheet_parse_failed', `Excel 解析进程无法启动：${error.message}`, { inputPath })));
+    child.once('exit', (code, signal) => { if (!settled) finish(new ConversionError('spreadsheet_parse_failed', `Excel 解析进程退出（${code ?? signal}）`, { inputPath })); });
+  });
+}
+
+export async function convertSpreadsheetFile(inputPath) {
   const workbook = readSpreadsheetWorkbook(inputPath);
   const sheetNames = Array.isArray(workbook.SheetNames) ? workbook.SheetNames : [];
   if (sheetNames.length === 0) {
     throw new ConversionError('spreadsheet_empty', 'Excel 文件未包含工作表', { inputPath });
   }
+  if (sheetNames.length > MAX_SPREADSHEET_SHEETS) throw new ConversionError('spreadsheet_too_large', `Excel 包含 ${sheetNames.length} 个工作表，最多支持 ${MAX_SPREADSHEET_SHEETS} 个`, { inputPath });
 
   const parts = [`# ${cleanMarkdownHeading(path.basename(inputPath))}`];
   for (const sheetName of sheetNames) {
     const worksheet = workbook.Sheets?.[sheetName];
-    const rows = extractSpreadsheetRows(worksheet);
+    const rows = extractSpreadsheetRows(worksheet, sheetName);
     parts.push(`## 工作表：${cleanMarkdownHeading(sheetName)}`);
 
     if (rows.length === 0) {
@@ -211,7 +248,9 @@ async function convertSpreadsheetFile(inputPath) {
     parts.push(renderSpreadsheetRows(rows));
   }
 
-  return normalizeGeneratedMarkdown(parts.join('\n\n'));
+  const markdown = normalizeGeneratedMarkdown(parts.join('\n\n'));
+  if (markdown.length > MAX_SPREADSHEET_OUTPUT_CHARS) throw new ConversionError('spreadsheet_too_large', 'Excel 转换结果过大，请拆分后导入', { inputPath });
+  return markdown;
 }
 
 function readSpreadsheetWorkbook(inputPath) {
@@ -225,10 +264,22 @@ function readSpreadsheetWorkbook(inputPath) {
 }
 
 function getXlsxModule() {
-  return XLSX.readFile ? XLSX : XLSX.default;
+  const xlsx = XLSX.readFile ? XLSX : XLSX.default;
+  xlsx.set_fs?.(nodeFs);
+  return xlsx;
 }
 
-function extractSpreadsheetRows(worksheet) {
+export function validateSpreadsheetRange(range, sheetName = '工作表') {
+  const rows = range?.e?.r - range?.s?.r + 1;
+  const columns = range?.e?.c - range?.s?.c + 1;
+  if (![range?.s?.r, range?.s?.c, range?.e?.r, range?.e?.c].every(value => Number.isSafeInteger(value) && value >= 0)
+      || !Number.isSafeInteger(rows) || !Number.isSafeInteger(columns) || rows <= 0 || columns <= 0
+      || rows > MAX_SPREADSHEET_ROWS || columns > MAX_SPREADSHEET_COLUMNS || rows * columns > MAX_SPREADSHEET_CELLS) {
+    throw new ConversionError('spreadsheet_too_large', `工作表“${sheetName}”范围 ${Number.isSafeInteger(rows) ? rows : '未知'} 行 × ${Number.isSafeInteger(columns) ? columns : '未知'} 列过大，请缩小行列或拆分后导入`);
+  }
+}
+
+function extractSpreadsheetRows(worksheet, sheetName) {
   if (!worksheet?.['!ref']) {
     return [];
   }
@@ -240,6 +291,7 @@ function extractSpreadsheetRows(worksheet) {
   } catch {
     return [];
   }
+  validateSpreadsheetRange(range, sheetName);
 
   const rows = [];
   for (let rowIndex = range.s.r; rowIndex <= range.e.r; rowIndex += 1) {

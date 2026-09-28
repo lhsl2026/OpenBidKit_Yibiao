@@ -18,6 +18,7 @@ const { createGroupFileSource } = require('./group-file-source.cjs');
 const { isSourceInboxActive } = require('./receipt.cjs');
 const { deadlineFrom, resolveDeadline } = require('./handoff-fields.cjs');
 const { buildCompanyEvidenceProfile, createCompanyEvidenceSync } = require('./company-evidence.cjs');
+const { resolveSelectedCompany, isCurrentPersonnelScore, personnelScoreFailure } = require('./company-match-identity.cjs');
 
 function readEvidenceInWorker(config, { signal } = {}) {
   return new Promise((resolve, reject) => {
@@ -77,7 +78,7 @@ function createApplication(config, { readEvidence = readEvidenceInWorker, clock 
     const localSource = store.get('document-source:' + h.task.taskId);
     const checksumMatches = localSource && String(h.snapshot.checksum).replace(/^sha256:/i, '').toLowerCase() === localSource.sha256;
     const handoff = localSource ? { ...h, warnings: [...h.warnings.filter(w => w.code !== 'source_checksum_mismatch'), ...(checksumMatches ? [] : [{ code: 'source_checksum_mismatch', blocked: true }])] } : h;
-    return { ...previous, ...input, handoff, ...(localSource ? { sourcePath: checksumMatches ? localSource.sourcePath : undefined, sourceChecksum: localSource.sha256 } : {}), companyId: config.companyId, deadline: resolveDeadline(input, previous), rules: resolvedRules };
+    return { ...previous, ...input, personnelScore: input.personnelScore, personnelScoreError: input.personnelScoreError, handoff, ...(localSource ? { sourcePath: checksumMatches ? localSource.sourcePath : undefined, sourceChecksum: localSource.sha256 } : {}), companyId: config.companyId, deadline: resolveDeadline(input, previous), rules: resolvedRules };
   };
   const core = createWorkflow({ store, assess, normalizeInput, clock, chatId: config.chatId, operatorIds: config.operatorIds });
   const assertRuntime = () => { if (fenced) runner.assertOwnership(); };
@@ -135,7 +136,16 @@ function createApplication(config, { readEvidence = readEvidenceInWorker, clock 
     const result=await preread.select(action);
     if(value.action==='select'){
       const [handoff,companyState]=await Promise.all([preread.getHandoff(value.taskId),preread.getCompanyMatchCard(value.taskId)]);
-      workflow.ingest({...p.input,handoff,companyMatchCard:{...companyState,scopeType:companyState.scopeType??value.scopeType,scopeId:companyState.scopeId??value.scopeId}});
+      const selected=resolveSelectedCompany(companyState);
+      let personnelScore,personnelScoreError;
+      if(typeof preread.getPersonnelScore==='function'&&selected){
+        try{personnelScore=await preread.getPersonnelScore(value.taskId,selected.companyId);}catch(error){personnelScoreError=personnelScoreFailure(error);}
+        if(personnelScore&&!isCurrentPersonnelScore(personnelScore,handoff,companyState,selected)){personnelScore=undefined;personnelScoreError={code:'stale'};}
+      }
+      const input={...p.input,handoff,companyMatchCard:{...companyState,scopeType:companyState.scopeType??value.scopeType,scopeId:companyState.scopeId??value.scopeId}};delete input.personnelScore;delete input.personnelScoreError;
+      if(personnelScore)input.personnelScore=personnelScore;
+      if(personnelScoreError)input.personnelScoreError=personnelScoreError;
+      workflow.ingest(input);
     }else{
       store.set('company-match-review:'+p.id,compactCompanyReview(result?.review,state,company));
       store.touchCard(p.id,clock());

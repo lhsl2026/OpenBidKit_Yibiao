@@ -50,7 +50,7 @@ function normalizeUpdateChannel(value?: string): UpdateChannel {
   if (value === 'cloudflare' || value === 'atomgit') {
     return value;
   }
-  return 'atomgit';
+  return 'github';
 }
 
 function normalizeAgentModeScenarios(value?: Partial<AgentModeScenariosConfig>): AgentModeScenariosConfig {
@@ -576,7 +576,7 @@ const initialState: SettingsPageState = {
     developer_mode: false,
     developer_token_stats_auto_open: false,
     developer_agent_monitor_auto_open: false,
-    update_channel: 'atomgit',
+    update_channel: 'github',
     gpu_hardware_acceleration_enabled: true,
     gpu_hardware_acceleration_configured: true,
   },

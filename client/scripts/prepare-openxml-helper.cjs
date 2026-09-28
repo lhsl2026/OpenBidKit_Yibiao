@@ -50,10 +50,11 @@ function publishTarget(platform, arch) {
   }
 
   const outputDir = path.join(VENDOR_ROOT, key);
-  fs.rmSync(outputDir, { recursive: true, force: true });
-  fs.mkdirSync(outputDir, { recursive: true });
-
-  execFileSync('dotnet', [
+  fs.mkdirSync(VENDOR_ROOT, { recursive: true });
+  const stagedDir = fs.mkdtempSync(path.join(VENDOR_ROOT, `.${key}-staged-`));
+  const backupDir = path.join(VENDOR_ROOT, `.${key}-${process.pid}-${Date.now()}.backup`);
+  try {
+    execFileSync('dotnet', [
     'publish',
     PROJECT_PATH,
     '-c', 'Release',
@@ -62,8 +63,8 @@ function publishTarget(platform, arch) {
     '-p:PublishSingleFile=true',
     '-p:IncludeNativeLibrariesForSelfExtract=true',
     '-p:PublishTrimmed=false',
-    '-o', outputDir,
-  ], {
+    '-o', stagedDir,
+    ], {
     cwd: REPO_ROOT,
     windowsHide: true,
     shell: false,
@@ -72,16 +73,26 @@ function publishTarget(platform, arch) {
       ...process.env,
       DOTNET_NOLOGO: '1',
     },
-  });
+    });
 
-  const exePath = path.join(outputDir, executableName(platform));
-  if (!fs.existsSync(exePath)) {
-    throw new Error(`发布后未找到助手程序：${exePath}`);
+    const stagedExe = path.join(stagedDir, executableName(platform));
+    if (!fs.existsSync(stagedExe)) {
+      throw new Error(`发布后未找到助手程序：${stagedExe}`);
+    }
+    if (platform !== 'win32') fs.chmodSync(stagedExe, 0o755);
+    const hadOutput = fs.existsSync(outputDir);
+    if (hadOutput) fs.renameSync(outputDir, backupDir);
+    try {
+      fs.renameSync(stagedDir, outputDir);
+    } catch (error) {
+      if (hadOutput) fs.renameSync(backupDir, outputDir);
+      throw error;
+    }
+    if (hadOutput) fs.rmSync(backupDir, { recursive: true, force: true });
+    console.log(`Open XML helper published: ${path.join(outputDir, executableName(platform))}`);
+  } finally {
+    fs.rmSync(stagedDir, { recursive: true, force: true });
   }
-  if (platform !== 'win32') {
-    fs.chmodSync(exePath, 0o755);
-  }
-  console.log(`Open XML helper published: ${exePath}`);
 }
 
 function main() {

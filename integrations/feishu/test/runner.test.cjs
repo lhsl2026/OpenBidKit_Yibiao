@@ -67,6 +67,19 @@ test('successful watch polling binds current company options and card scope to t
  const runner=createRunner({store,config:{companyId:'company',sourceChats:[],sourceSenders:[],chatId:'oc_test',mode:'disabled',summaryHour:18,radarPolling:{enabled:false}},workflow:{ingest:value=>{ingested=value;}},preread:{getHandoff:async()=>handoff,getCompanyMatchCard:async()=>companyMatchCard},clock:()=>1000});
  await runner.tick();assert.deepEqual(ingested,{companyId:'company',handoff,companyMatchCard:{...companyMatchCard,scopeType:'group',scopeId:'oc_test'}});await runner.close();store.close();
 });
+test('watch polling binds personnel points only to the selected current company and document',async()=>{
+ const store=createStore(':memory:');store.watch('task',{companyId:'company'});let ingested;
+ const handoff={task:{taskId:'task'},snapshot:{documentVersion:'3',reportId:'r3'}};
+ const companyMatchCard={taskId:'task',documentVersion:3,selectedCompanyId:'company-a',selectedCompanyProfileVersion:'v1',companies:[{companyId:'company-a',companyName:'甲公司',profileVersion:'v1',enabled:true}]};
+ const preview={taskId:'task',reportId:'r3',companyId:'company-a',profileVersion:'v1',documentVersion:3,maximumScore:8,candidateScore:3,confirmedScore:0,items:[]};
+ const preread={getHandoff:async()=>handoff,getCompanyMatchCard:async()=>companyMatchCard,getPersonnelScore:async()=>preview};
+ const runner=createRunner({store,config:{companyId:'company',sourceChats:[],sourceSenders:[],chatId:'oc_test',mode:'disabled',summaryHour:18,radarPolling:{enabled:false}},workflow:{ingest:value=>{ingested=value;}},preread,clock:()=>1000});
+ await runner.tick();assert.deepEqual(ingested.personnelScore,preview);
+ store.db.prepare('UPDATE watches SET next_at=0').run();preread.getPersonnelScore=async()=>({...preview,documentVersion:2});await runner.tick();assert.equal(ingested.personnelScore,undefined);
+ store.db.prepare('UPDATE watches SET next_at=0').run();preread.getPersonnelScore=async()=>({...preview,reportId:'old-report'});await runner.tick();assert.equal(ingested.personnelScore,undefined);
+  store.db.prepare('UPDATE watches SET next_at=0').run();preread.getPersonnelScore=async()=>{const error=Error('preread_unavailable');error.status=401;throw error;};await runner.tick();assert.deepEqual(ingested.personnelScoreError,{code:'unauthorized'});assert.equal(store.getWatch('task').last_error,'personnel_score_unauthorized');
+ await runner.close();store.close();
+});
 test('company match card unavailability does not block successful handoff ingestion',async()=>{
  const store=createStore(':memory:');store.watch('task',{companyId:'company'});let ingested;
  const handoff={task:{taskId:'task'},snapshot:{documentVersion:'1'}};

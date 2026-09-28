@@ -227,7 +227,7 @@ async function releaseStorage(db, projectName, compressedBytes) {
 }
 
 function createObjectKey(meta, receivedAt) {
-  return `${meta.projectName}/${receivedAt.slice(0, 10)}/${meta.reportId}.json.gz`;
+  return `${meta.projectName}/${receivedAt.slice(0, 10)}/${meta.reportId}-${crypto.randomUUID()}.json.gz`;
 }
 
 export async function storeAgentError(env, meta, compressedBody, retentionDays = DEFAULT_RETENTION_DAYS) {
@@ -273,8 +273,13 @@ export async function storeAgentError(env, meta, compressedBody, retentionDays =
     ).run();
     return { accepted: true, reportId: meta.reportId };
   } catch (error) {
+    // A successful insert can still surface as a transport error. Check the
+    // committed pointer before deleting an object or releasing its quota.
+    const committed = await db.prepare('SELECT id, object_key FROM agent_error_logs WHERE id = ?').bind(meta.reportId).first();
+    if (committed?.object_key === objectKey) return { accepted: true, reportId: meta.reportId };
     await bucket.delete(objectKey).catch(() => undefined);
     await releaseStorage(db, meta.projectName, meta.compressedBytes).catch(() => undefined);
+    if (committed) return { accepted: true, duplicate: true };
     throw error;
   }
 }

@@ -6,6 +6,17 @@ const path = require('node:path');
 const workflowPath = path.resolve(__dirname, '../../.github/workflows/release.yml');
 const workflow = fs.readFileSync(workflowPath, 'utf8');
 
+test('packaged update provider and client defaults point to the published GitHub repository', () => {
+  const packageJson = require('../package.json');
+  assert.equal(packageJson.build.publish[0].owner, 'lhsl2026');
+  assert.equal(packageJson.build.publish[0].repo, 'OpenBidKit_Yibiao');
+  const updateService = fs.readFileSync(path.resolve(__dirname, '../electron/services/updateService.cjs'), 'utf8');
+  const configStore = fs.readFileSync(path.resolve(__dirname, '../electron/services/configStore.cjs'), 'utf8');
+  assert.match(updateService, /api\.github\.com\/repos\/lhsl2026\/OpenBidKit_Yibiao\/releases\/latest/);
+  assert.match(updateService, /owner: 'lhsl2026'/);
+  assert.match(configStore, /update_channel: 'github'/);
+});
+
 function jobBlock(name, nextName) {
   const start = workflow.indexOf(`  ${name}:`);
   assert.notEqual(start, -1, `missing ${name} job`);
@@ -18,6 +29,8 @@ test('release validates signing before creating a draft and publishes only after
   const preflight = jobBlock('validate-release-config', 'create-release');
   assert.match(preflight, /YIBIAO_LICENSE_PRIVATE_KEY_JWK/);
   assert.match(preflight, /exit 1/);
+  assert.match(preflight, /actions\/checkout@v4/);
+  assert.match(preflight, /node client\/scripts\/verify-release-signing-key\.cjs/);
 
   const createRelease = jobBlock('create-release', 'build-windows');
   assert.match(createRelease, /needs:\s*validate-release-config/);

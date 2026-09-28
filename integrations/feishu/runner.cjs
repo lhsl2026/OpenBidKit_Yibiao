@@ -8,6 +8,7 @@ const { recordReceipt, inspectReceipt, isSourceInboxActive } = require('./receip
 const { normalizeRadarContent } = require('./preread.cjs');
 const { canGenerateDraft } = require('./writing-policy.cjs');
 const { recoverWritingSource, stageVerifiedWritingSource } = require('./source-recovery.cjs');
+const { resolveSelectedCompany, isCurrentPersonnelScore, personnelScoreFailure } = require('./company-match-identity.cjs');
 
 function createRunner({ store, config, workflow, preread, lark, write, recoverSource, stageSource, onReceipt, onSourceEdited, onTick, groupFileSource, clock = Date.now }) {
   const owner = randomUUID(), controller = new AbortController();
@@ -182,7 +183,7 @@ function createRunner({ store, config, workflow, preread, lark, write, recoverSo
         for (const w of store.listWatches(clock())) {
           try {
             assertOwnership(); const handoff=await preread.getHandoff(w.task_id); assertOwnership();
-            let tenderRun,companyState,companyError;
+            let tenderRun,companyState,companyError,personnelScore,personnelScoreError;
             if(typeof preread.getTenderRun==='function'){
               try{tenderRun=await preread.getTenderRun(w.task_id);}catch{}
               assertOwnership();
@@ -191,10 +192,19 @@ function createRunner({ store, config, workflow, preread, lark, write, recoverSo
               try{companyState=await preread.getCompanyMatchCard(w.task_id);}catch{companyError='company_match_unavailable';}
               assertOwnership();
             }
+            const selectedCompany=resolveSelectedCompany(companyState);
+            if(selectedCompany&&typeof preread.getPersonnelScore==='function'){
+              try{personnelScore=await preread.getPersonnelScore(w.task_id,selectedCompany.companyId);}catch(error){personnelScoreError=personnelScoreFailure(error);}
+              assertOwnership();
+              if(personnelScore&&!isCurrentPersonnelScore(personnelScore,handoff,companyState,selectedCompany)){personnelScore=undefined;personnelScoreError={code:'stale'};}
+            }
             if(!watchActive(w))continue;
             const prereadRunIdentity=tenderRun?.engine==='five_module'&&typeof tenderRun.runId==='string'&&tenderRun.runId&&handoff?.task?.taskId===w.task_id&&String(tenderRun.documentVersion)===String(handoff?.snapshot?.documentVersion)?{taskId:w.task_id,runId:tenderRun.runId,documentVersion:tenderRun.documentVersion}:undefined;
             const companyMatchCard=companyState?{...companyState,scopeType:companyState.scopeType??'group',scopeId:companyState.scopeId??config.chatId}:undefined;
-            const project=workflow.ingest({ ...w.payload, handoff, ...(companyMatchCard?{companyMatchCard}:{}) });
+            const input={...w.payload,handoff,...(companyMatchCard?{companyMatchCard}:{})};delete input.personnelScore;delete input.personnelScoreError;
+            if(personnelScore)input.personnelScore=personnelScore;
+            if(personnelScoreError)input.personnelScoreError=personnelScoreError;
+            const project=workflow.ingest(input);
             if(prereadRunIdentity){
               const identityKey='preread-run-identity:'+project.id,previous=store.get(identityKey);
               if(JSON.stringify(previous)!==JSON.stringify(prereadRunIdentity))store.set(identityKey,prereadRunIdentity);
@@ -208,7 +218,7 @@ function createRunner({ store, config, workflow, preread, lark, write, recoverSo
                 store.transaction(()=>{const current=store.getProject(project.id),previous=store.get(markerKey);if(current?.current&&current.messageId===messageId&&JSON.stringify(previous)!==JSON.stringify(marker)){store.set(markerKey,marker);store.touchCard(current.id,clock());}});
               }
             }
-            store.deferWatch(w.task_id, clock(),companyError);
+            store.deferWatch(w.task_id, clock(),companyError??(personnelScoreError&&personnelScoreError.code!=='not_ready'?'personnel_score_'+personnelScoreError.code:undefined));
           } catch { assertOwnership(); if(watchActive(w))store.deferWatch(w.task_id, clock(), 'handoff_unavailable'); }
         }
       }

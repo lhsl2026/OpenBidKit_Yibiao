@@ -20,6 +20,39 @@ function decodeBase64UrlJson(value) {
   return JSON.parse(new TextDecoder().decode(bytes));
 }
 
+function bodyTooLarge() {
+  return Object.assign(new Error('report body too large'), { code: 'body_too_large' });
+}
+
+export async function readBoundedBody(request, expectedBytes) {
+  if (!request.body || !Number.isSafeInteger(expectedBytes) || expectedBytes <= 0) throw new Error('invalid content length');
+  const declaredLength = request.headers.get('Content-Length');
+  if (declaredLength !== null && Number(declaredLength) > expectedBytes) throw bodyTooLarge();
+  if (declaredLength !== null && Number(declaredLength) !== expectedBytes) throw new Error('invalid content length');
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > expectedBytes) throw bodyTooLarge();
+      chunks.push(value);
+    }
+    if (total !== expectedBytes) throw new Error('invalid content length');
+    const body = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) { body.set(chunk, offset); offset += chunk.byteLength; }
+    return body;
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 // 接收客户端 gzip 诊断包，未开启或版本不匹配时不读取正文。
 export async function handleAgentErrorIngest(request, env, url) {
   if (request.method === 'GET') {
@@ -53,8 +86,9 @@ export async function handleAgentErrorIngest(request, env, url) {
     return json({ code: 400, message: 'invalid content type' }, { status: 400 });
   }
 
-  const body = await request.arrayBuffer();
-  if (body.byteLength !== meta.compressedBytes) {
+  let body;
+  try { body = await readBoundedBody(request, meta.compressedBytes); } catch (error) {
+    if (error?.code === 'body_too_large') return json({ code: 413, message: 'report body too large' }, { status: 413 });
     return json({ code: 400, message: 'invalid content length' }, { status: 400 });
   }
   const result = await storeAgentError(env, meta, body, reception.retentionDays);

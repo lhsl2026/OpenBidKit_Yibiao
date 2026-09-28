@@ -31,10 +31,10 @@ test('decision card puts a status-coloured employee decision block after risk de
   const decisionIndex=groups.findIndex(group=>JSON.stringify(group).includes('📌 处理决定'));
   const riskIndex=groups.findIndex(group=>JSON.stringify(group).includes('主要风险'));
   const auxiliaryIndex=groups.findIndex(group=>JSON.stringify(group).includes('辅助信息'));
-  assert.equal(decisionIndex,3);
+  assert.equal(decisionIndex,riskIndex+1);
   assert.ok(riskIndex<decisionIndex);
   assert.ok(decisionIndex<auxiliaryIndex);
-  assert.equal(groups.length,5);
+  assert.equal(groups.length,6);
   assert.equal(groups[decisionIndex].background_style,color);
   assert.match(JSON.stringify(groups[decisionIndex]),new RegExp(status));
   const actions=groups[decisionIndex].columns[0].elements.filter(element=>element.tag==='button');

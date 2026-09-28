@@ -89,3 +89,17 @@ test('multiple enabled companies render one select_static bound to the current p
   for (const identity of ['task-1', '11111111-1111-4111-8111-111111111111', 'om_project_card', 'oc_test', 'profile-b']) assert.match(serialized, new RegExp(identity));
   assert.equal((serialized.match(/company_match\.review/g) ?? []).length, 1);
 });
+
+test('a sole implicit company cannot inherit another company’s decision or writing actions', () => {
+  const p = companyProject([{ companyId: 'company-b', companyName: '贵州乙公司', profileVersion: 'profile-b', enabled: true }], undefined);
+  p.companyId = 'company-a';
+  p.input.handoff.companyMatch.companyId = 'company-b';
+  const card = buildCard(p, null, 0, { now: 1 });
+  const serialized = JSON.stringify(card);
+  const buttons = card.body.elements.flatMap(group => group.columns?.flatMap(column => column.elements ?? []) ?? []).filter(element => element.tag === 'button');
+  assert.match(serialized, /当前公司尚未独立判标/);
+  for (const label of ['确认跟进', '暂缓', '不投']) {
+    assert.equal(buttons.find(button => button.text?.content === label)?.disabled, true, label);
+  }
+  assert.equal(buttons.find(button => button.behaviors?.some(behavior => behavior.value?.action === 'writing.start'))?.disabled, true);
+});

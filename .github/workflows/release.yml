@@ -19,6 +19,9 @@ jobs:
     name: Validate Release Configuration
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Require official build signing key
         env:
           YIBIAO_LICENSE_PRIVATE_KEY_JWK: ${{ secrets.YIBIAO_LICENSE_PRIVATE_KEY_JWK }}
@@ -27,6 +30,7 @@ jobs:
             echo "YIBIAO_LICENSE_PRIVATE_KEY_JWK is required before a public release is created."
             exit 1
           fi
+          node client/scripts/verify-release-signing-key.cjs
 
   create-release:
     name: Create GitHub Release
