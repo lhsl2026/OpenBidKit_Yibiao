@@ -22,6 +22,11 @@ test('group file uses the protected preread ingress',async()=>{
  const body={eventId:'openbidkit-group-file-job',chatId:'chat',messageId:'message',createTime:'1785190080000',senderId:'sender',candidate:{url:'https://files.example/tender.pdf',fileName:'招标文件.pdf'}};
  assert.deepEqual(await client.receiveGroupFile(body),{status:'processed',results:[]});assert.ok(call.url.endsWith('/openapi/preread/events/lark-group-file'));assert.equal(call.options.headers.authorization,'Bearer relay');assert.deepEqual(JSON.parse(call.options.body),body);
 });
+test('group file ingress omits the local checksum not accepted by the preread API',async()=>{
+ let call;const client=createPrereadClient({baseUrl:'http://127.0.0.1:3101',apiKey:'handoff',relayAuthorization:'Bearer relay',fetchImpl:async(url,options)=>{call={url,options};return Response.json({status:'processed',results:[]},{status:201});}});
+ await client.receiveGroupFile({eventId:'openbidkit-group-file-job',chatId:'oc_group',messageId:'om_file',createTime:'1785190080000',senderId:'ou_sender',candidate:{url:'https://files.example/tender.pdf',fileName:'招标文件.pdf',sha256:'a'.repeat(64)}});
+ assert.deepEqual(JSON.parse(call.options.body).candidate,{url:'https://files.example/tender.pdf',fileName:'招标文件.pdf'});
+});
 test('manual document attachment escapes task id and preserves the candidate',async()=>{
  let call;const client=createPrereadClient({baseUrl:'http://127.0.0.1:3101',apiKey:'handoff',relayAuthorization:'Bearer relay',fetchImpl:async(url,options)=>{call={url,options};return Response.json({acquisition:{status:'acquired',documentId:'document',documentVersion:1}});}});
  const body={chatId:'chat',manualActionId:'action',actorId:'sender',candidate:{url:'https://files.example/tender.docx',fileName:'招标文件.docx',officialCategory:'tender_document'}};
