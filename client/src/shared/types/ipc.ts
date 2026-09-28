@@ -491,7 +491,19 @@ export interface AgentSelfCheckReportExportResult {
   message: string;
 }
 
+export interface BidArchiveRecord {
+  id: string;
+  kind: 'technical' | 'business';
+  projectName: string;
+  createdAt: string;
+  markdown: string;
+}
+
 export interface YibiaoBridge {
+  bidArchives: {
+    list: () => Promise<Omit<BidArchiveRecord, 'markdown'>[]>;
+    get: (id: string) => Promise<BidArchiveRecord>;
+  };
   businessBid: BusinessBidBridge;
   fullBid: FullBidBridge;
   appName: string;

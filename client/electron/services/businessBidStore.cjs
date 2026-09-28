@@ -13,7 +13,7 @@ function emptyState() {
     fieldValues: {}, companyProfiles: {}, wordTemplate: null, textModelSelection: null, draft: null };
 }
 
-function createBusinessBidStore({ app, db, fileService }) {
+function createBusinessBidStore({ app, db, fileService, bidArchiveStore }) {
   const root = getBusinessBidDir(app);
   let importing = false;
   const loadBusinessBid = () => {
@@ -182,7 +182,7 @@ function createBusinessBidStore({ app, db, fileService }) {
       }
       return payload;
     },
-    clear() { assertIdle(); const state = loadBusinessBid(); return save({ ...emptyState(), companyName: state.companyName, companyNames: state.companyNames, companyProfiles: state.companyProfiles, fieldValues: { ...state.companyProfiles[state.companyName] }, textModelSelection: state.textModelSelection }); },
+    clear() { assertIdle(); const state = loadBusinessBid(); bidArchiveStore.archiveBusinessBid(state); return save({ ...emptyState(), companyName: state.companyName, companyNames: state.companyNames, companyProfiles: state.companyProfiles, fieldValues: { ...state.companyProfiles[state.companyName] }, textModelSelection: state.textModelSelection }); },
   };
 }
 module.exports = { createBusinessBidStore };

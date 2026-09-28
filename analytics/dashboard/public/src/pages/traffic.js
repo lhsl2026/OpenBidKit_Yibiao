@@ -27,6 +27,7 @@ const pageLabels = {
   'feasibility-report/content': '可行性研究报告 - 正文生成',
   'business-bid': '商务标',
   'full-bid': '完整标书',
+  'bid-archives': '标书存档',
   'knowledge-base': '知识库',
   resources: '资源下载',
   'knowledge-base/library': '知识库 - 文档列表',

@@ -43,6 +43,12 @@ export const appMenuItems: AppMenuItem[] = [
         description: '合并已生成的商务标与技术标，导出完整投标文件。',
         icon: 'export',
       },
+      {
+        id: 'bid-archives',
+        label: '标书存档',
+        description: '回看开始新项目时保存的技术标与商务标',
+        icon: 'document',
+      },
     ],
   },
   {

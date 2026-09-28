@@ -1,6 +1,10 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const bridge = {
+  bidArchives: {
+    list: () => ipcRenderer.invoke('bid-archives:list'),
+    get: (id) => ipcRenderer.invoke('bid-archives:get', id),
+  },
   businessBid: {
     load: () => ipcRenderer.invoke('business-bid:load'),
     importDocuments: (paths) => ipcRenderer.invoke('business-bid:import', paths),

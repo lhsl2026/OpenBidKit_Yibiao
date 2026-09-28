@@ -461,7 +461,7 @@ function remapContentTaskStats(stats, idMap) {
   };
 }
 
-function createTechnicalPlanStore({ app, db, fileService, agentService, taskLogStore }) {
+function createTechnicalPlanStore({ app, db, fileService, agentService, taskLogStore, bidArchiveStore }) {
   function deleteOutlineAgentTask() {
     agentService.deletePersistentTask(OUTLINE_AGENT_TASK_KEY);
     agentService.deletePersistentTask(TEMPLATE_EXTRACTION_AGENT_TASK_KEY);
@@ -2060,6 +2060,7 @@ function createTechnicalPlanStore({ app, db, fileService, agentService, taskLogS
       : originalPlanMarkdownPath;
     const transaction = db.transaction(() => {
       assertNoTechnicalPlanTaskRunning();
+      bidArchiveStore.archiveTechnicalPlan(loadTechnicalPlan());
       clearWorkflowSpecificState(nextWorkflowKind);
     });
     transaction();
@@ -2567,6 +2568,7 @@ function createTechnicalPlanStore({ app, db, fileService, agentService, taskLogS
   }
 
   function clearTechnicalPlan() {
+    const archive = bidArchiveStore.archiveTechnicalPlan(loadTechnicalPlan());
     clearBidTemplate();
     deleteOutlineAgentTask();
     deleteGlobalFactsAgentTask();
@@ -2599,7 +2601,7 @@ function createTechnicalPlanStore({ app, db, fileService, agentService, taskLogS
     clearIllustrationFiles();
     deleteImportedImageBatches(app, 'technical-plan');
     notifyAgentWorkspaceChange({ force: true });
-    return { success: true, message: '技术方案缓存已清空' };
+    return { success: true, message: archive ? '技术方案已存档，可在“标书存档”中回看' : '技术方案缓存已清空' };
   }
 
   cleanupLegacyPendingTenderState(ensureMetaRow());

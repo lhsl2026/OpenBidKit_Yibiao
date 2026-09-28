@@ -5,6 +5,7 @@ export type SectionId =
   | 'feasibility-report'
   | 'business-bid'
   | 'full-bid'
+  | 'bid-archives'
   | 'knowledge-base'
   | 'document-knowledge-base'
   | 'image-knowledge-base'

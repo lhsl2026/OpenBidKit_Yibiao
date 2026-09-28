@@ -1,0 +1,20 @@
+.bid-archives-page {
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  padding: 24px;
+}
+
+.bid-archives-page > header { margin-bottom: 20px; }
+.bid-archives-page > header h2 { margin: 8px 0; }
+.bid-archives-page > header p { margin: 0; }
+.bid-archives-error { color: var(--yb-danger, #b42318); }
+.bid-archives-layout { display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); gap: 16px; min-height: 60vh; }
+.bid-archives-list, .bid-archives-preview { min-width: 0; }
+.bid-archives-list h3, .bid-archives-preview h3 { margin-top: 0; }
+.bid-archives-item { display: block; width: 100%; padding: 12px; margin-top: 8px; text-align: left; cursor: pointer; border: 1px solid var(--yb-border, #d9dfe7); border-radius: 8px; background: transparent; }
+.bid-archives-item.is-selected { border-color: var(--yb-primary, #3b6cc7); }
+.bid-archives-item strong, .bid-archives-item span { display: block; }
+.bid-archives-item span { margin-top: 4px; font-size: 12px; }
+.bid-archives-preview { overflow: auto; }
+@media (max-width: 720px) { .bid-archives-layout { grid-template-columns: 1fr; } }

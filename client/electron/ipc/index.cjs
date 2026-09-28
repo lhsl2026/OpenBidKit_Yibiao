@@ -8,8 +8,10 @@ const { registerDuplicateCheckIpc } = require('./duplicateCheckIpc.cjs');
 const { registerExportIpc } = require('./exportIpc.cjs');
 const { registerFileIpc } = require('./fileIpc.cjs');
 const { registerBusinessBidIpc } = require('./businessBidIpc.cjs');
+const { registerBidArchiveIpc } = require('./bidArchiveIpc.cjs');
 const { registerFullBidIpc } = require('./fullBidIpc.cjs');
 const { createBusinessBidStore } = require('../services/businessBidStore.cjs');
+const { createBidArchiveStore } = require('../services/bidArchiveStore.cjs');
 const { createFullBidMergeService } = require('../services/fullBidMergeService.cjs');
 const { registerKnowledgeBaseIpc } = require('./knowledgeBaseIpc.cjs');
 const { registerLicenseIpc } = require('./licenseIpc.cjs');
@@ -114,6 +116,7 @@ function sendToWebContents(webContents, channel, payload) {
 }
 
 const workspaceDatabaseChannels = [
+  'bid-archives:list', 'bid-archives:get',
   'business-bid:load', 'business-bid:import', 'business-bid:source', 'business-bid:import-evidence',
   'business-bid:review', 'business-bid:analyze', 'business-bid:generate', 'business-bid:clear', 'business-bid:export',
   'business-bid:import-template', 'business-bid:clear-template',
@@ -260,9 +263,10 @@ function registerWorkspaceDatabaseServices({ app, configStore, aiService, agentS
   const taskLogStore = createTaskLogStore({ db: sqliteDatabase.db });
   const knowledgeBaseStore = createKnowledgeBaseStore({ app, db: sqliteDatabase.db });
   const knowledgeBaseService = createKnowledgeBaseService({ app, aiService, configStore, knowledgeBaseStore });
-  const technicalPlanStore = createTechnicalPlanStore({ app, db: sqliteDatabase.db, fileService, agentService, taskLogStore });
+  const bidArchiveStore = createBidArchiveStore({ app });
+  const technicalPlanStore = createTechnicalPlanStore({ app, db: sqliteDatabase.db, fileService, agentService, taskLogStore, bidArchiveStore });
   const feasibilityReportStore = createFeasibilityReportStore({ app, db: sqliteDatabase.db, fileService, taskLogStore, agentService });
-  const businessBidStore = createBusinessBidStore({ app, db: sqliteDatabase.db, fileService });
+  const businessBidStore = createBusinessBidStore({ app, db: sqliteDatabase.db, fileService, bidArchiveStore });
   const duplicateCheckStore = createDuplicateCheckStore({ app, db: sqliteDatabase.db, taskLogStore });
   const rejectionCheckStore = createRejectionCheckStore({ app, db: sqliteDatabase.db, fileService, technicalPlanStore, taskLogStore });
   const templateStore = createTemplateStore({ db: sqliteDatabase.db });
@@ -279,6 +283,7 @@ function registerWorkspaceDatabaseServices({ app, configStore, aiService, agentS
   }
 
   clearWorkspaceDatabaseIpc();
+  registerBidArchiveIpc({ bidArchiveStore });
   registerKnowledgeBaseIpc({ knowledgeBaseService });
   registerTechnicalPlanIpc({ technicalPlanStore, taskService });
   registerFeasibilityReportIpc({ feasibilityReportStore, taskService });

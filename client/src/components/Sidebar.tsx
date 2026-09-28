@@ -18,6 +18,7 @@ const navigationIcons: Record<SectionId, ComponentType<SVGProps<SVGSVGElement>>>
   'feasibility-report': DocumentIcon,
   'business-bid': BriefcaseIcon,
   'full-bid': DocumentIcon,
+  'bid-archives': ArchiveIcon,
   'knowledge-base': ArchiveIcon,
   'document-knowledge-base': ArchiveIcon,
   'image-knowledge-base': ArchiveIcon,

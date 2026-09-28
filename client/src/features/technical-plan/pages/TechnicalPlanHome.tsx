@@ -1058,7 +1058,7 @@ function TechnicalPlanHome({ workflowKind, registerLeaveGuard, onSectionChange }
   };
 
   const resetTechnicalPlan = async () => {
-    if (!window.confirm('会清空整个技术方案编写进度，是否确认？')) {
+    if (!window.confirm('已生成的正文会先存入“标书存档”，随后清空当前技术方案编写进度。是否继续？')) {
       return;
     }
 
