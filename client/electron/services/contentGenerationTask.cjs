@@ -2895,6 +2895,11 @@ function taskStatusFor(leaves, sections) {
   return 'success';
 }
 
+function shouldRecordIndustryGuideOutcome({ finalStatus, targetItemId, leaves, sections, signal }) {
+  return finalStatus === 'success' && !targetItemId && !signal?.aborted
+    && leaves.every(({ item }) => sections[item.id]?.status === 'success');
+}
+
 // 后续流程开始前，正文小节只能是已成功或用户明确忽略。
 function isUnresolvedContentSection(section) {
   return section?.status !== 'success' && section?.status !== 'ignored';
@@ -2919,7 +2924,7 @@ function withSection(sections, item, partial) {
   };
 }
 
-async function runContentGenerationTask({ aiService, agentService, workspaceStore, knowledgeBaseService, updateTask: updateManagedTask, checkpointTask: checkpointManagedTask, payload, taskControl, previousState }) {
+async function runContentGenerationTask({ aiService, agentService, workspaceStore, knowledgeBaseService, industryGuideService, updateTask: updateManagedTask, checkpointTask: checkpointManagedTask, payload, taskControl, previousState }) {
   const resume = Boolean(payload.resume);
   const storedPlan = resume ? (previousState || {}) : (workspaceStore.loadTechnicalPlan() || {});
   const wordControl = normalizeOutlineWordControlSnapshot(storedPlan.outlineWordControlSnapshot);
@@ -2960,10 +2965,11 @@ async function runContentGenerationTask({ aiService, agentService, workspaceStor
   const originalPlanSegmentById = new Map(originalPlanSegments.map((segment) => [segment.id, segment]));
 
   const projectOverview = outlineData.project_overview || storedPlan.projectOverview || '';
-  const industryGuidance = formatBidIndustryGuidance(inferBidIndustry({
+  const industryInput = {
     projectOverview,
     technicalRequirements: storedPlan.techRequirements,
-  }));
+  };
+  const builtinIndustryGuidance = formatBidIndustryGuidance(inferBidIndustry(industryInput));
   const techRequirements = storedPlan.techRequirements || '';
   if (resume && storedPlan.contentGenerationTask?.status !== 'paused') {
     throw new Error('没有可继续的已暂停正文生成任务');
@@ -2983,6 +2989,13 @@ async function runContentGenerationTask({ aiService, agentService, workspaceStor
   const runOnlyIllustrationStage = runOnlyIllustrationPlanning || runOnlyIllustrationGeneration;
   const regenerate = !resume && !retryContentCorrection && !rerunIllustrations && !retryFailedSections && !continuePostProcessing && Boolean(payload.regenerate);
   const targetItemId = resume ? contentRuntime.target_item_id : String(payload.targetItemId || '').trim();
+  let guideResult;
+  try {
+    guideResult = await industryGuideService?.resolveGuidance({
+      ...industryInput, aiService, signal: taskControl?.signal, createIfMissing: !targetItemId,
+    });
+  } catch { /* 行业提示是可选参考，失败后继续使用内置提示。 */ }
+  const industryGuidance = guideResult?.guidance || builtinIndustryGuidance;
   if (retryContentCorrection && targetItemId) {
     throw new Error('单小节重新生成不支持重试内容矫正');
   }
@@ -3200,6 +3213,9 @@ async function runContentGenerationTask({ aiService, agentService, workspaceStor
     logs = [...logs, `开始重试 ${tasksToRun.length} 个失败或未完成正文小节。`];
   } else if (continuePostProcessing) {
     logs = [...logs, '用户已确认忽略失败或未完成小节，准备直接继续后续流程。'];
+  }
+  if (guideResult?.action === 'created' || guideResult?.action === 'reused') {
+    logs.push(`${guideResult.action === 'created' ? '新建' : '复用'}行业指南：${guideResult.name}。`);
   }
   if (simulatedFailureItemIds.size) {
     logs = [...logs, `开发者随机失败模式已启用：本轮将模拟 ${simulatedFailureItemIds.size} 个小节生成失败（${[...simulatedFailureItemIds].join('、')}）。`];
@@ -6713,6 +6729,18 @@ workspace 文件说明：
     const failedCount = statusLeaves.filter(({ item }) => sections[item.id]?.status === 'error').length;
     const finalProgress = progressFor(leaves, sections);
     const finalStatus = taskStatusFor(statusLeaves, sections);
+    if (shouldRecordIndustryGuideOutcome({ finalStatus, targetItemId, leaves, sections, signal: taskControl?.signal })
+      && industryGuideService?.recordOutcome) {
+      try {
+        const learning = await industryGuideService.recordOutcome({
+          ...industryInput,
+          sectionTitles: leaves.map(({ item }) => item.title),
+          aiService,
+          signal: taskControl?.signal,
+        });
+        if (learning?.updated) logs = [...logs, `行业指南已更新至第 ${learning.revision} 版。`];
+      } catch { /* 学习失败不能改变已经完成的正文结果。 */ }
+    }
     contentStats.phase = 'done';
     logs = [...logs, targetItemId
       ? (failedCount ? `小节重新生成结束，当前整体进度 ${finalProgress}%，${failedCount} 个小节失败。` : `小节重新生成完成，当前整体进度 ${finalProgress}%。`)
@@ -6776,4 +6804,4 @@ const __industryPromptBuilders = {
   buildAgentRestoredChapterContentFiles,
 };
 
-module.exports = { runContentGenerationTask, stripRepeatedChapterTitle, __developerContentExpansionPatchRuntime, __industryPromptBuilders };
+module.exports = { runContentGenerationTask, stripRepeatedChapterTitle, __developerContentExpansionPatchRuntime, __industryPromptBuilders, __shouldRecordIndustryGuideOutcome: shouldRecordIndustryGuideOutcome };

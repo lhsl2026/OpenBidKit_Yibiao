@@ -674,12 +674,18 @@ function createOutlineReviewPrompt({ targetLeafCount, actualLeafCount, allowRoot
 }
 
 // 运行 V2 目录业务任务；开发者模式下一级目录确认后并行调度目录任务和独立模版提取任务。
-async function runOutlineGenerationTaskV2({ aiService, agentService, ordinaryAgentService, workspaceStore, knowledgeBaseService, openXmlHelperService, updateTask, checkpointTask, taskControl, payload }) {
+async function runOutlineGenerationTaskV2({ aiService, agentService, ordinaryAgentService, workspaceStore, knowledgeBaseService, openXmlHelperService, industryGuideService, updateTask, checkpointTask, taskControl, payload }) {
   const storedPlan = workspaceStore.loadTechnicalPlan() || {};
-  const industryGuidance = formatBidIndustryGuidance(inferBidIndustry({
+  const industryInput = {
     projectOverview: storedPlan.projectOverview,
     technicalRequirements: storedPlan.techRequirements,
-  }));
+  };
+  const builtinIndustryGuidance = formatBidIndustryGuidance(inferBidIndustry(industryInput));
+  let guideResult;
+  try {
+    guideResult = await industryGuideService?.resolveGuidance({ ...industryInput, aiService, signal: taskControl?.signal });
+  } catch { /* 行业提示是可选参考，失败后继续使用内置提示。 */ }
+  const industryGuidance = guideResult?.guidance || builtinIndustryGuidance;
   const restoringOutlineSelection = payload?.agent_resume?.phase === 'outline-selection';
   const standaloneTechnical = storedPlan.outlineMode === 'standalone-technical';
   const hasOriginalPlan = Boolean(storedPlan.originalPlanFile);
@@ -720,6 +726,9 @@ async function runOutlineGenerationTaskV2({ aiService, agentService, ordinaryAge
   let logs = restoringOutlineSelection
     ? [...(Array.isArray(storedPlan.outlineGenerationTask?.logs) ? storedPlan.outlineGenerationTask.logs : []), '已恢复一级目录确认状态']
     : ['开始生成一级目录'];
+  if (guideResult?.action === 'created' || guideResult?.action === 'reused') {
+    logs.push(`${guideResult.action === 'created' ? '新建' : '复用'}行业指南：${guideResult.name}。`);
+  }
   let currentProgress = restoringOutlineSelection ? Number(storedPlan.outlineGenerationTask?.progress || 30) : 10;
   const initialCheckpoint = checkpointTask({ status: 'running', progress: currentProgress, logs });
   let task = initialCheckpoint.task;

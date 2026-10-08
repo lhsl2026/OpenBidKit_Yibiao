@@ -43,14 +43,23 @@ const GENERAL = {
   guidance: '按项目和评分要求描述实际交付内容、实施方法、质量保障和验收安排。',
 };
 
-function inferBidIndustry({ projectOverview = '', technicalRequirements = '' } = {}) {
+function rankBidIndustries({ projectOverview = '', technicalRequirements = '' } = {}) {
   const overview = String(projectOverview || '').toLowerCase();
   const requirements = String(technicalRequirements || '').toLowerCase();
-  const ranked = INDUSTRIES.map((industry) => {
+  return INDUSTRIES.map((industry) => {
     const matches = industry.signals.filter((signal) => overview.includes(signal) || requirements.includes(signal));
     const score = matches.reduce((total, signal) => total + (overview.includes(signal) ? 2 : 1), 0);
     return { industry, matches: matches.length, score };
   }).sort((left, right) => right.score - left.score);
+}
+
+function hasAmbiguousIndustryEvidence(input) {
+  const [first, second] = rankBidIndustries(input);
+  return Boolean(first?.matches >= 2 && second?.matches >= 2 && first.score - second.score < 2);
+}
+
+function inferBidIndustry(input = {}) {
+  const ranked = rankBidIndustries(input);
   const first = ranked[0];
   const second = ranked[1];
   if (!first || first.matches < 2 || first.score < 3 || first.score - (second?.score || 0) < 2) {
@@ -67,4 +76,4 @@ function formatBidIndustryGuidance(industry = GENERAL) {
   return `行业参考（${industry.name}）：${industry.guidance}仅在招标文件、技术评分、已确认目录或原方案有依据时使用；不得据此新增章节、资质、参数、承诺或法规要求。`;
 }
 
-module.exports = { inferBidIndustry, formatBidIndustryGuidance };
+module.exports = { inferBidIndustry, hasAmbiguousIndustryEvidence, formatBidIndustryGuidance };

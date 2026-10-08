@@ -113,6 +113,10 @@ function getKnowledgeBaseDir(app) {
   return path.join(getWorkspaceDir(app), 'knowledge-base');
 }
 
+function getIndustryGuidesDir(app) {
+  return path.join(getWorkspaceDir(app), 'industry-guides');
+}
+
 function getAiLogsDir(app) {
   return path.join(getUserDataPath(app), 'logs', 'ai');
 }
@@ -203,6 +207,7 @@ module.exports = {
   getGeneratedImagesDir,
   getImportedImagesDir,
   getKnowledgeBaseDir,
+  getIndustryGuidesDir,
   getLicenseFilePath,
   getOpenXmlHelperDebugExecutablePath,
   getOpenXmlHelperProjectPath,
