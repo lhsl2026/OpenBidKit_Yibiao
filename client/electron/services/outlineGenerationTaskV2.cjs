@@ -3,6 +3,7 @@ const {
   TEMPLATE_EXTRACTION_AGENT_TASK_KEY,
 } = require('./outlineGenerationAgentV2Config.cjs');
 const { runTemplateExtractionTask } = require('./templateExtractionTask.cjs');
+const { inferBidIndustry, formatBidIndustryGuidance } = require('./bidIndustryGuidance.cjs');
 
 const DEFAULT_ESTIMATED_SECTION_WORDS = 3000;
 const OUTLINE_OUTPUT_FILE = 'outline.json';
@@ -582,7 +583,7 @@ ${placementInstruction}
 11. 此阶段不要修改 ${OUTLINE_OUTPUT_FILE}。`;
 }
 
-function createChildrenPrompt({ hasOriginalPlan, originalOnly, targetLeafCount, allowRootChanges, standaloneTechnical }) {
+function createChildrenPrompt({ hasOriginalPlan, originalOnly, targetLeafCount, allowRootChanges, standaloneTechnical, industryGuidance = '' }) {
   const branchInstruction = !hasOriginalPlan
     ? '没有原方案时，以技术评分信息.md 为主要依据生成目录。'
     : originalOnly
@@ -604,6 +605,7 @@ function createChildrenPrompt({ hasOriginalPlan, originalOnly, targetLeafCount, 
     ? `{"outline":[{"id":"1","title":"评分大项一","description":"评分大项说明","attr":"技术","branch_id":"B1","children":[{"id":"1.1","title":"响应内容一","description":"具体响应内容","content_mode":"ai-generate"},{"id":"1.2","title":"响应内容二","description":"具体响应内容","content_mode":"ai-generate"}]}]}`
     : `{"outline":[{"id":"1","title":"技术应答表","description":"应答表说明","attr":"技术","content_mode":"point-to-point"},{"id":"2","title":"技术方案","description":"技术方案说明","attr":"技术","branch_id":"B1","children":[{"id":"2.1","title":"评分大项","description":"评分大项说明","children":[{"id":"2.1.1","title":"具体方案一","description":"具体方案说明","content_mode":"ai-generate"},{"id":"2.1.2","title":"具体方案二","description":"具体方案说明","content_mode":"ai-generate"}]},{"id":"2.2","title":"另一评分大项","description":"评分大项说明","content_mode":"ai-generate"}]}]}`;
   return `请继续使用当前上下文，为 ${OUTLINE_OUTPUT_FILE} 生成完整目录。生成方式和处理顺序由你自主决定，但必须严格遵循评分项目录规划。
+${industryGuidance ? `\n${industryGuidance}行业语境只用于评分项对应节点的下级结构和描述，不得改变评分项映射、已确认一级目录或用户的字数配置。\n` : ''}
 
 要求：
 1. ${branchInstruction}
@@ -674,6 +676,10 @@ function createOutlineReviewPrompt({ targetLeafCount, actualLeafCount, allowRoot
 // 运行 V2 目录业务任务；开发者模式下一级目录确认后并行调度目录任务和独立模版提取任务。
 async function runOutlineGenerationTaskV2({ aiService, agentService, ordinaryAgentService, workspaceStore, knowledgeBaseService, openXmlHelperService, updateTask, checkpointTask, taskControl, payload }) {
   const storedPlan = workspaceStore.loadTechnicalPlan() || {};
+  const industryGuidance = formatBidIndustryGuidance(inferBidIndustry({
+    projectOverview: storedPlan.projectOverview,
+    technicalRequirements: storedPlan.techRequirements,
+  }));
   const restoringOutlineSelection = payload?.agent_resume?.phase === 'outline-selection';
   const standaloneTechnical = storedPlan.outlineMode === 'standalone-technical';
   const hasOriginalPlan = Boolean(storedPlan.originalPlanFile);
@@ -830,7 +836,7 @@ async function runOutlineGenerationTaskV2({ aiService, agentService, ordinaryAge
     return {
       stage: 'children_generation',
       message: 'Agent 正在生成子目录',
-      prompt: createChildrenPrompt({ hasOriginalPlan, originalOnly, targetLeafCount, allowRootChanges, standaloneTechnical }),
+      prompt: createChildrenPrompt({ hasOriginalPlan, originalOnly, targetLeafCount, allowRootChanges, standaloneTechnical, industryGuidance }),
       files: [
         { path: OUTLINE_OUTPUT_FILE, content: JSON.stringify({ outline: lockedRoots }, null, 2) },
         {

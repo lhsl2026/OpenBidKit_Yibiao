@@ -38,6 +38,22 @@ test('独立成册生成子目录时不重复评分项根标题', () => {
   assert.doesNotMatch(prompt, /"title":"技术方案"/);
 });
 
+test('行业语境仅辅助评分项下级目录，不改变已确认结构', () => {
+  const guidance = '行业参考（医疗健康）：关注质量管理。';
+  const prompt = createChildrenPrompt({
+    hasOriginalPlan: false,
+    originalOnly: false,
+    targetLeafCount: 10,
+    allowRootChanges: false,
+    standaloneTechnical: true,
+    industryGuidance: guidance,
+  });
+  assert.match(prompt, /行业参考（医疗健康）/);
+  assert.match(prompt, /只用于评分项对应节点的下级结构/);
+  assert.match(prompt, /一级目录的数量、顺序、id、title、description、attr 均已由用户确认/);
+  assert.doesNotMatch(createInitialPrompt('按响应文件要求生成。'), /行业参考（医疗健康）/);
+});
+
 test('独立成册末级小节目标至少覆盖每个技术分支', () => {
   assert.equal(enforceMinimumLeafTarget(10, 0, 6), 10);
   assert.equal(enforceMinimumLeafTarget(14, 0, 6), 14);

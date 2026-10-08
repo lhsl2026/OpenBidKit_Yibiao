@@ -19,6 +19,7 @@ const {
 const { applyRangeEdits, findTextMatches } = require('../utils/textEdit.cjs');
 const { splitUserTextByContextLimit } = require('../utils/userTextSplitter.cjs');
 const { countReadableWords } = require('../utils/wordCount.cjs');
+const { inferBidIndustry, formatBidIndustryGuidance } = require('./bidIndustryGuidance.cjs');
 
 const DEFAULT_CONTEXT_LENGTH_LIMIT = 400000;
 const AGENT_CONTEXT_THRESHOLD_RATIO = 0.7;
@@ -790,7 +791,7 @@ function renderKnowledgeItemsForPrompt(items) {
   })).filter((item) => item.id && item.title && item.resume), null, 2);
 }
 
-function buildChapterContentPlanMessages({ chapter, parentChapters, siblingChapters, projectOverview, bidAnalysisFactsText, globalFactTitlesText, regenerateRequirement, tableRequirement, maxTables, tableTotalSections, knowledgeItems }) {
+function buildChapterContentPlanMessages({ chapter, parentChapters, siblingChapters, projectOverview, bidAnalysisFactsText, globalFactTitlesText, regenerateRequirement, tableRequirement, maxTables, tableTotalSections, knowledgeItems, industryGuidance = '' }) {
   const chapterId = chapter.id || 'unknown';
   const chapterTitle = chapter.title || '未命名章节';
   const chapterDescription = chapter.description || '';
@@ -825,6 +826,7 @@ ${renderKnowledgeItemsForPrompt(knowledgeItems)}`,
   });
 
   messages.push({ role: 'user', content: `招标文件关键信息（用于判断正文需要引用哪些事实）：\n${formatBidKeyInfoForPrompt(projectOverview, bidAnalysisFactsText)}` });
+  if (industryGuidance) messages.push({ role: 'user', content: industryGuidance });
   if (String(globalFactTitlesText || '').trim()) {
     messages.push({ role: 'user', content: `Step04 全局事实变量标题清单（编排时只能选择标题，不要输出具体变量内容）：\n${globalFactTitlesText}` });
   }
@@ -885,7 +887,7 @@ function formatKnowledgeContentsForPrompt(contents) {
     .join('\n\n');
 }
 
-function buildChapterContentMessages({ chapter, projectOverview, selectedFactsText, regenerateRequirement, contentPlan, knowledgeContents, preSectionInstruction, wordControl, generationTarget = 0, globalFactsMode }) {
+function buildChapterContentMessages({ chapter, projectOverview, selectedFactsText, regenerateRequirement, contentPlan, knowledgeContents, preSectionInstruction, wordControl, generationTarget = 0, globalFactsMode, industryGuidance = '' }) {
   const chapterId = chapter.id || 'unknown';
   const chapterTitle = chapter.title || '未命名章节';
   const chapterDescription = chapter.description || '';
@@ -918,6 +920,7 @@ function buildChapterContentMessages({ chapter, projectOverview, selectedFactsTe
   if (String(projectOverview || '').trim()) {
     messages.push({ role: 'user', content: `项目概述信息：\n${projectOverview}` });
   }
+  if (industryGuidance) messages.push({ role: 'user', content: industryGuidance });
   if (String(preSectionInstruction || '').trim()) {
     messages.push({ role: 'user', content: String(preSectionInstruction || '').trim() });
   }
@@ -966,7 +969,7 @@ function buildChapterContentMessages({ chapter, projectOverview, selectedFactsTe
   return messages;
 }
 
-function buildRestoredChapterContentMessages({ chapter, projectOverview, selectedFactsText, regenerateRequirement, contentPlan, knowledgeContents, restoredContent, wordControl, generationTarget = 0, globalFactsMode }) {
+function buildRestoredChapterContentMessages({ chapter, projectOverview, selectedFactsText, regenerateRequirement, contentPlan, knowledgeContents, restoredContent, wordControl, generationTarget = 0, globalFactsMode, industryGuidance = '' }) {
   const messages = buildChapterContentMessages({
     chapter,
     projectOverview,
@@ -974,6 +977,7 @@ function buildRestoredChapterContentMessages({ chapter, projectOverview, selecte
     regenerateRequirement,
     contentPlan,
     knowledgeContents,
+    industryGuidance,
     wordControl: { ...wordControl, minimumWords: 0, maximumWords: 0, sectionWords: 0, strictSectionWords: false },
     globalFactsMode,
     preSectionInstruction: `当前章节已经从用户原方案中还原出正文底稿。该底稿是用户已经写好的真实技术方案内容，必须作为本章节的基础保留。
@@ -1179,7 +1183,7 @@ workspace 文件：
 1. 首要遵从 restored-content.md，不要从零重写成另一套方案。
 2. 必须保留底稿中的实质信息、技术路线、服务承诺、设备参数、人员安排、周期、验收、售后和实施方法。
 3. 可以调整语序、合并重复表达、提升专业性、补充细节、增加过渡和说明，让正文更完整、更适合投标文件。
-4. 结合 chapter-context.md 中的项目概述、全局事实变量和正文编排决策；如存在冲突，以全局事实变量为准。
+4. 结合 chapter-context.md 中的项目概述、全局事实变量、正文编排决策和行业参考；行业参考只用于有材料依据的专业表达，不得新增章节、资质、参数、承诺或法规要求。如存在冲突，以原方案底稿和全局事实变量为准。
 5. 可以吸收 knowledge-contents.md 中适合当前章节的技术素材，但不要提到“知识库”“历史文档”“参考资料”或素材来源。
 6. 不要提到“原方案”“历史文档”“用户原文”或“底稿”。
 7. 严禁输出 Mermaid、PlantUML、Graphviz、flowchart、graph、sequenceDiagram 等图表代码块、mermaid.ink 链接或图片 Markdown。
@@ -1191,7 +1195,7 @@ workspace 文件：
 最终请把当前小节完整正文写入 optimized-section.md。该文件只能包含正文内容，不要包含标题或说明。`, globalFactsMode);
 }
 
-function buildAgentRestoredChapterContentFiles({ chapter, projectOverview, selectedFactsText, regenerateRequirement, contentPlan, knowledgeContents, restoredContent, wordControl, generationTarget = 0 }) {
+function buildAgentRestoredChapterContentFiles({ chapter, projectOverview, selectedFactsText, regenerateRequirement, contentPlan, knowledgeContents, restoredContent, wordControl, generationTarget = 0, industryGuidance = '' }) {
   return [
     {
       path: 'chapter-context.md',
@@ -1204,6 +1208,9 @@ function buildAgentRestoredChapterContentFiles({ chapter, projectOverview, selec
 
 # 项目概述信息
 ${projectOverview || '未提供'}
+
+# 行业参考
+${industryGuidance || '未提供'}
 
 # 本章节需要使用的全局事实变量
 ${String(selectedFactsText || '').trim() || '未提供'}
@@ -2953,6 +2960,10 @@ async function runContentGenerationTask({ aiService, agentService, workspaceStor
   const originalPlanSegmentById = new Map(originalPlanSegments.map((segment) => [segment.id, segment]));
 
   const projectOverview = outlineData.project_overview || storedPlan.projectOverview || '';
+  const industryGuidance = formatBidIndustryGuidance(inferBidIndustry({
+    projectOverview,
+    technicalRequirements: storedPlan.techRequirements,
+  }));
   const techRequirements = storedPlan.techRequirements || '';
   if (resume && storedPlan.contentGenerationTask?.status !== 'paused') {
     throw new Error('没有可继续的已暂停正文生成任务');
@@ -3904,6 +3915,7 @@ async function runContentGenerationTask({ aiService, agentService, workspaceStor
           parentChapters,
           siblingChapters,
           projectOverview,
+          industryGuidance,
           bidAnalysisFactsText,
           globalFactTitlesText,
           regenerateRequirement,
@@ -4218,8 +4230,8 @@ async function runContentGenerationTask({ aiService, agentService, workspaceStor
       const selectedFactsText = resolveSelectedFactsText(contentPlan, globalFacts);
       const generationTarget = computeGenerationWordTarget(wordControl, leaves.length);
       const contentMessages = needsRestoredOptimization
-        ? buildRestoredChapterContentMessages({ chapter: item, projectOverview, selectedFactsText, regenerateRequirement, contentPlan, knowledgeContents, restoredContent: previousContent, wordControl, generationTarget, globalFactsMode })
-        : buildChapterContentMessages({ chapter: item, projectOverview, selectedFactsText, regenerateRequirement, contentPlan, knowledgeContents, wordControl, generationTarget, globalFactsMode });
+        ? buildRestoredChapterContentMessages({ chapter: item, projectOverview, selectedFactsText, regenerateRequirement, contentPlan, knowledgeContents, restoredContent: previousContent, wordControl, generationTarget, globalFactsMode, industryGuidance })
+        : buildChapterContentMessages({ chapter: item, projectOverview, selectedFactsText, regenerateRequirement, contentPlan, knowledgeContents, wordControl, generationTarget, globalFactsMode, industryGuidance });
 
       let generatedContent;
       if (needsRestoredOptimization && shouldUseAgentForMessages(aiService, contentMessages)) {
@@ -4243,6 +4255,7 @@ async function runContentGenerationTask({ aiService, agentService, workspaceStor
           files: buildAgentRestoredChapterContentFiles({
             chapter: item,
             projectOverview,
+            industryGuidance,
             selectedFactsText,
             regenerateRequirement,
             contentPlan,
@@ -6755,4 +6768,12 @@ const __developerContentExpansionPatchRuntime = {
   applyContentExpansionPatch,
 };
 
-module.exports = { runContentGenerationTask, stripRepeatedChapterTitle, __developerContentExpansionPatchRuntime };
+const __industryPromptBuilders = {
+  buildChapterContentPlanMessages,
+  buildChapterContentMessages,
+  buildRestoredChapterContentMessages,
+  buildAgentRestoredChapterContentPrompt,
+  buildAgentRestoredChapterContentFiles,
+};
+
+module.exports = { runContentGenerationTask, stripRepeatedChapterTitle, __developerContentExpansionPatchRuntime, __industryPromptBuilders };
