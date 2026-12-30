@@ -1,3 +1,5 @@
+**联智标二次开发** · [下载最新源码](https://github.com/lhsl2026/OpenBidKit_Yibiao/archive/refs/heads/main.zip) · [本地启动与测试](docs/development-handoff.md)
+
 <img src="./screenshots/banner.webp" alt="易标使用演示视频" width="100%">
 
 # 易标投标工具箱 - AI智能标书写作助手
