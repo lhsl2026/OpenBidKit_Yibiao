@@ -30,7 +30,7 @@ npm run smoke:electron-native
 
 ## 可选的飞书集成
 
-从仓库根目录进入 integrations/feishu，运行 npm test。测试环境和生产服务分开，开发客户端无需启动群机器人。部署前另读[飞书验收说明](feishu-acceptance.md)。
+先完成客户端依赖安装，准备 PowerShell 7 并确保 pwsh 在 PATH 中。从仓库根目录进入 integrations/feishu，运行 npm test。测试环境和生产服务分开，开发客户端无需启动群机器人。部署前另读[飞书验收说明](feishu-acceptance.md)。
 
 遇到群内无回执时，先检查启动脚本和守护进程日志，再核对服务健康状态、文件接入记录、解析中反馈及最终卡片。区分主动停机和异常退出，排除重复实例后再恢复。避免重复投递原文件。
 

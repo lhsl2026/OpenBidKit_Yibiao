@@ -4,7 +4,7 @@ const {execFileSync}=require('node:child_process');
 const path=require('node:path');
 const fs=require('node:fs');const os=require('node:os');
 const {execFile}=require('node:child_process');
-const shell='C:/Users/Admin/.cache/codex-runtimes/codex-primary-runtime/dependencies/native/powershell/pwsh.exe';
+const shell = process.platform === 'win32' ? 'pwsh.exe' : 'pwsh';
 const processScript=path.resolve(__dirname,'../deployment/Process-Feishu.ps1').replace(/'/g,"''");
 function run(codes,{noticeFails=false,stopAfterPause=false}={}){
  const code=`. '${processScript}'
