@@ -29,6 +29,15 @@ const {
 } = require('./agent/agentCodexBridgeAdapter.cjs');
 
 const AI_REQUEST_TIMEOUT_MS = 600000;
+const BRIDGE_RETRY_ATTEMPT_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+
+function normalizeBridgeRetryAttempt(value) {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value !== 'string' || !BRIDGE_RETRY_ATTEMPT_PATTERN.test(value)) {
+    throw new Error('请求重试标识格式无效');
+  }
+  return value;
+}
 
 // 金龙中转站废弃模型映射：使用这些模型时自动切换到替代模型
 const JINLONG_DEPRECATED_MODEL_MAP = {
@@ -1270,7 +1279,7 @@ async function chatWithConfig(app, config, request) {
   let errorMessage = '';
   let analyticsTracked = false;
   const timeoutMs = normalizeRequestTimeoutMs(request);
-  let retryAttempt = undefined;
+  let retryAttempt = normalizeBridgeRetryAttempt(request.retryAttempt);
 
   try {
     writeAiLog(app, config, {

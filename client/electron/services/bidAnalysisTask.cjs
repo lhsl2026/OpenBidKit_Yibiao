@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const { buildBidSectionContextHint } = require('../utils/bidSectionContext.cjs');
 const { mergeSegmentedAiResults } = require('../utils/segmentedAiResultMerger.cjs');
 const { splitUserTextByContextLimit } = require('../utils/userTextSplitter.cjs');
@@ -204,20 +205,21 @@ function buildMessages(fileContent, task, sectionHint) {
   return messages;
 }
 
-async function runSingleBidAnalysisPromptTask({ aiService, fileContent, task, sectionHint, logTitle }) {
+async function runSingleBidAnalysisPromptTask({ aiService, fileContent, task, sectionHint, logTitle, retryAttempt }) {
   return aiService.chat({
     messages: buildMessages(fileContent, task, sectionHint),
     response_format: task.output === 'json' ? { type: 'json_object' } : undefined,
     logTitle: logTitle || `招标解析-${task.label}`,
+    retryAttempt,
   });
 }
 
-async function runBidAnalysisPromptTask({ aiService, fileContent, fileSegments, task, sectionHint }) {
+async function runBidAnalysisPromptTask({ aiService, fileContent, fileSegments, task, sectionHint, retryAttempt }) {
   const segments = Array.isArray(fileSegments) && fileSegments.length
     ? fileSegments
     : splitUserTextByContextLimit(fileContent, typeof aiService.getConfig === 'function' ? aiService.getConfig() : {});
   if (segments.length <= 1) {
-    return runSingleBidAnalysisPromptTask({ aiService, fileContent: segments[0] || fileContent, task, sectionHint });
+    return runSingleBidAnalysisPromptTask({ aiService, fileContent: segments[0] || fileContent, task, sectionHint, retryAttempt });
   }
 
   const segmentResults = await Promise.all(segments.map(async (segmentContent, index) => ({
@@ -229,6 +231,7 @@ async function runBidAnalysisPromptTask({ aiService, fileContent, fileSegments, 
       task,
       sectionHint,
       logTitle: `招标解析-${task.label}-第${index + 1}段`,
+      retryAttempt,
     }),
   })));
 
@@ -241,6 +244,7 @@ async function runBidAnalysisPromptTask({ aiService, fileContent, fileSegments, 
     sectionHint,
     taskLabel: task.label,
     logTitle: `招标解析合并-${task.label}`,
+    retryAttempt,
   });
 }
 
@@ -372,6 +376,7 @@ async function runBidAnalysisTask({ aiService, workspaceStore, updateTask, check
       fileSegments,
       task,
       sectionHint,
+      retryAttempt: requestedTaskIds ? `manual-${crypto.randomUUID()}` : undefined,
     });
     const trimmedContent = String(content || '').trim();
     if (!trimmedContent) {

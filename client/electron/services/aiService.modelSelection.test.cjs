@@ -198,6 +198,41 @@ test('a network retry reuses the same bridge identity after a completed response
   assert.deepEqual(attempts, ['', '']);
 });
 
+test('an explicit retry attempt is sent on the first bridge request while an ordinary request stays unmarked', async t => {
+  const { createServer } = require('node:http');
+  const attempts = [];
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    attempts.push(req.headers['x-yibiao-request-attempt'] || '');
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+
+  const config = {
+    text_model_provider: 'custom',
+    api_key: 'codex-key',
+    base_url: `http://127.0.0.1:${server.address().port}/v1`,
+    model_name: 'gpt-5.6-terra',
+    concurrency_limit: 1,
+    request_mode: 'normal',
+    image_model: { concurrency_limit: 1 },
+    text_model_profiles: {},
+  };
+  const service = createAiService({ app: {}, configStore: { load: () => config } });
+
+  await service.chat({ messages: [{ role: 'user', content: 'ordinary' }] });
+  await service.chat({
+    messages: [{ role: 'user', content: 'manual retry' }],
+    retryAttempt: 'manual-1234-abcd',
+  });
+
+  assert.deepEqual(attempts, ['', 'manual-1234-abcd']);
+});
+
 test('local Codex agent requests preserve Pi tools through the bridge-safe tool protocol', async t => {
   const { createServer } = require('node:http');
   const receivedBodies = [];
