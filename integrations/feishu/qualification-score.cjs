@@ -1,4 +1,4 @@
-const {resolveSelectedCompany}=require('./company-match-identity.cjs');
+const {resolveSelectedCompany,isAssessmentCompany}=require('./company-match-identity.cjs');
 const number = value => Number.isInteger(value) && value >= 0 ? value : null;
 
 function scoreQualification(project, now = Date.now()) {
@@ -20,7 +20,7 @@ function scoreQualification(project, now = Date.now()) {
   const deadline = Date.parse(input?.deadline);
   if (Number.isFinite(deadline) && Number.isFinite(now) && now > deadline) return { ...base, verdict: 'reject', label: '已过截止时间，不建议投', detail: '资格分仅反映已核验证据，不改变截止时间判断' };
   if (handoff?.status !== 'ready' || handoff?.superseded || (handoff?.latestDocumentVersion && String(handoff.latestDocumentVersion) !== String(handoff.snapshot?.documentVersion)) || handoff?.warnings?.some(warning => warning?.blocked) || !Number.isFinite(deadline)) return { ...base, verdict: 'verify', label: '文件或截止时间待核验，暂不判定可投', detail: '请先完成招标文件与时间复核' };
-  const sameCompanyAssessment = project.companyId === selected.companyId ? project.assessment : null;
+  const sameCompanyAssessment = isAssessmentCompany(project, selected) ? project.assessment : null;
   if (sameCompanyAssessment?.items?.some(item => item?.status === 'not_satisfied')) return { ...base, verdict: 'reject', label: '资格审查明确不满足，不建议投', detail: '如能补齐材料，须重新核验并生成新判断' };
   if (gaps > 0) return { ...base, verdict: 'gap', label: '资格有明确缺口，暂缓跟进', detail: '先核实能否补齐；确认不可补救后再决定不投' };
   if (sameCompanyAssessment?.decision === 'review' && sameCompanyAssessment.blockers?.length) return { ...base, verdict: 'verify', label: '资格审查仍有待核验项', detail: '先处理原规则审查阻塞，再决定是否投标' };

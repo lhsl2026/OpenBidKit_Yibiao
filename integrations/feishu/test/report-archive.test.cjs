@@ -10,7 +10,7 @@ function setup(t,overrides={}){
  let now=1000,publication={status:'publication_required',projectKey:'project-key',title:'报告',documentVersion:1,markdownContent:'# 报告\n\n完整结果',knowledgeContent:{sourceTrace:{sha256:digest('source'),documentVersion:1}}};
  const updateHash=()=>publication.contentHash=digest(`${publication.projectKey}\n${publication.documentVersion}\n${publication.markdownContent}`);updateHash();
  const config={mode:'test',dataRoot:root,chatId:'oc_target',allowedChats:['oc_target'],reportArchive:{enabled:true,root,cliPath:process.execPath,profile:'bot',identity:'bot',folderToken:'folder',allowedFolderTokens:['folder']}};
- const calls={import:0,poll:0,grant:0,verify:0};const client={importMarkdown:async()=>{calls.import++;return{ready:true,token:'doc123',url:'https://tenant.feishu.cn/docx/doc123'};},pollImport:async()=>{calls.poll++;return{ready:true,token:'doc123',url:'https://tenant.feishu.cn/docx/doc123'};},grantGroup:async()=>{calls.grant++;},hasGroup:async()=>{calls.verify++;return true;}};
+ const calls={import:0,poll:0,grant:0,verify:0};const client={importMarkdown:async()=>{calls.import++;return{ready:true,token:'doc123',url:'https://tenant.feishu.cn/docx/doc123'};},pollImport:async()=>{calls.poll++;return{ready:true,token:'doc123',url:'https://tenant.feishu.cn/docx/doc123'};},grantGroup:async()=>{calls.grant++;},hasGroup:async()=>{calls.verify++;return true;},verifyReport:async()=>true};
  const preread={getPublication:async()=>publication,getHandoff:async()=>store.getProject('project').input.handoff};
  const make=extra=>createReportArchive({store,config,preread,client,clock:()=>now,...overrides,...extra});let archive=make();
  const tick=async(n=1)=>{for(let i=0;i<n;i++){now+=61000;await archive.tick();}};
@@ -37,6 +37,20 @@ test('archives bind structured decision facts to the exact report version before
  assert.equal(facts.fields.payment.status,'confirmed');
  assert.match(imported,/付款条件：验收后支付97%，运行12个月后支付3%/);
 });
+test('a checksum-fenced archived source file is bound to the original project card',async t=>{
+ const x=setup(t);x.publication.existing={sourceFileToken:'source123',sourceDocumentVersion:1};
+ x.publication.knowledgeContent.sourceTrace.sourceUrl='https://tenant.feishu.cn/file/source123';
+ await x.tick();assert.equal(x.store.getProject('project').input.sourceUrl,'https://tenant.feishu.cn/file/source123');
+});
+test('mismatched or temporary source URLs are not exposed as archived source buttons',async t=>{
+ const x=setup(t);x.publication.existing={sourceFileToken:'source123',sourceDocumentVersion:1};
+ for(const url of ['https://tenant.feishu.cn/file/other','https://tenant.feishu.cn/file/source123?token=secret','https://outside.example/file/source123']){
+  x.publication.knowledgeContent.sourceTrace.sourceUrl=url;await x.tick();assert.equal(x.store.getProject('project').input.sourceUrl,undefined);
+ }
+ x.publication.existing.sourceDocumentVersion=2;
+ x.publication.knowledgeContent.sourceTrace.sourceUrl='https://tenant.feishu.cn/file/source123';
+ await x.tick();assert.equal(x.store.getProject('project').input.sourceUrl,undefined);
+});
 test('unknown import outcome survives restart and does not recreate even after content changes',async t=>{
  const x=setup(t);x.client.importMarkdown=async()=>{x.calls.import++;throw Error('secret remote failure');};await x.tick();x.restart();await x.tick(2);
  x.publication.markdownContent+=' changed';x.updateHash();await x.tick(2);assert.equal(x.calls.import,1);const unknown=x.archive.list().find(j=>j.stage==='manual');assert.ok(unknown);assert.equal(unknown.error,'report_import_unknown');
@@ -61,6 +75,11 @@ test('production archives use the active formal target and approved folder',asyn
 });
 test('permission failure retains imported doc and never exposes its URL',async t=>{
  const x=setup(t);x.client.hasGroup=async()=>false;await x.tick(4);assert.equal(x.calls.import,1);assert.equal(x.calls.grant,1);assert.equal(x.archive.list()[0].stage,'manual');assert.equal(x.store.getProject('project').input.reportUrl,undefined);
+});
+test('an import that silently loses the source section never exposes the incomplete report and never recreates it',async t=>{
+ const x=setup(t);x.client.verifyReport=async()=>false;
+ await x.tick(4);assert.equal(x.calls.import,1);assert.equal(x.store.getProject('project').input.reportUrl,undefined);
+ assert.equal(x.archive.list()[0].error,'report_content_unverified');await x.tick(2);assert.equal(x.calls.import,1);
 });
 test('CLI uses fixed identity, relative file and explicit private group collaborator arguments',async()=>{
  const calls=[];const c=createDriveArchiveClient({cliPath:process.execPath,profile:'profile',identity:'bot'},{runImpl:async(exe,args,options)=>{calls.push({exe,args,options});return{stdout:JSON.stringify({ok:true,data:{items:[{member_type:'openchat',member_id:'oc_target',perm:'view'}]}})};}});

@@ -2,6 +2,23 @@ const {test}=require('node:test');const assert=require('node:assert/strict');
 const {createLarkClient,deliverGroupFileStatus,deliverOutbox,reconcilePrereadDeliveries}=require('../lark.cjs');const {buildCard,buildWritingPortalCard}=require('../card.cjs');
 const {createStore}=require('../store.cjs');
 const {createWorkflow}=require('../workflow.cjs');
+test('a published provisional report never hides the bound preprocessing review on its original card',async()=>{
+ const store=createStore(':memory:');const taskId='task-review',runId='11111111-1111-4111-8111-111111111111';
+ const h={task:{taskId,title:'需要复核的项目'},snapshot:{documentVersion:1,reportId:'r',reportVersion:'r1',checksum:'c'.repeat(64),generatedAt:'2026-10-15T01:00:00Z'},requirements:[],warnings:[],status:'invalid'};
+ store.saveProject({id:'p-review',taskId,companyId:'company',version:'1',checksum:'c'.repeat(64),generatedAt:h.snapshot.generatedAt,input:{handoff:h,reportUrl:'https://example.com/provisional'},assessment:{decision:'review',blockers:[],actions:[]},messageId:'om_original',created:1,revision:1});
+ store.set('preread-run-status:p-review',{engine:'five_module',runId,documentVersion:1,currentModule:'preprocess',manualReviewReason:'sparse_page_requires_visual_review',manualReviewPages:[{pageNumber:90}]});
+ let result;const client={getMessages:async()=>[{messageId:'om_original',chatId:'oc_group',messageType:'interactive',content:'{}'}],updateCard:async(id,card)=>{assert.equal(id,'om_original');result=card;},sendCard:async()=>assert.fail('must not create a duplicate')};
+ const renderStatusCard=({engineRun})=>({card:{schema:'2.0',header:{title:{tag:'plain_text',content:'待复核'}},body:{elements:[{tag:'markdown',content:'PDF第'+engineRun.manualReviewPages[0].pageNumber+'页'}]}}});
+ await deliverOutbox({store,client,mode:'production',chatId:'oc_group',allowedChats:['oc_group'],renderStatusCard});
+ assert.equal(result.header.title.content,'待复核');assert.match(JSON.stringify(result),/阶段性报告/);assert.match(JSON.stringify(result),/PDF第90页/);
+ const source={status:'verified',taskId,documentVersion:1,checksum:'sha256:'+'c'.repeat(64),chatId:'oc_group',token:'sourcePdf',url:'https://tcnfla87z1pm.feishu.cn/file/sourcePdf'};
+ store.set('preread-source-archive:'+taskId,source);store.touchCard('p-review',1);await deliverOutbox({store,client,mode:'production',chatId:'oc_group',allowedChats:['oc_group'],renderStatusCard});assert.match(JSON.stringify(result),/file\/sourcePdf/);
+ for(const invalid of [{...source,documentVersion:2},{...source,chatId:'other'},{...source,checksum:'d'.repeat(64)},{...source,status:'uploaded'},{...source,url:'https://example.org/file/sourcePdf'}]){
+  store.set('preread-source-archive:'+taskId,invalid);store.touchCard('p-review',1);await deliverOutbox({store,client,mode:'production',chatId:'oc_group',allowedChats:['oc_group'],renderStatusCard});assert.doesNotMatch(JSON.stringify(result),/file\/sourcePdf/);
+ }
+ store.set('preread-source-archive:'+taskId,source);store.set('preread-run-status:p-review',{engine:'five_module',runId,documentVersion:1,currentModule:'decompose'});store.touchCard('p-review',1);await deliverOutbox({store,client,mode:'production',chatId:'oc_group',allowedChats:['oc_group'],renderStatusCard});assert.match(JSON.stringify(result),/file\/sourcePdf/);
+ store.close();
+});
 test('card uses Card2 grouped layout, escaped text and versioned callbacks',()=>{const p={id:'p',version:'v1',companyId:'公司',input:{handoff:{task:{title:'<at id=all>恶意</at>'},requirements:[]},deadline:'2026-12-01'},assessment:{decision:'review',blockers:['缺证书'],actions:['补证书']},humanDecision:null};const c=buildCard(p);assert.equal(c.schema,'2.0');assert.ok(c.body.elements.some(e=>e.tag==='column_set'));assert.ok(!JSON.stringify(c.body).includes('<at'));assert.ok(JSON.stringify(c).includes('v1'));});
 test('decision card exposes a desktop Yibiao entry with a web fallback',()=>{
  const p={id:'p',version:'v1',companyId:'公司',input:{handoff:{task:{title:'测试项目'},requirements:[]}},assessment:{decision:'review',blockers:[],actions:[]},humanDecision:null};
@@ -29,12 +46,12 @@ test('decision card puts a status-coloured employee decision block after risk de
   const card=buildCard({...base,humanDecision});
   const groups=card.body.elements;
   const decisionIndex=groups.findIndex(group=>JSON.stringify(group).includes('📌 处理决定'));
-  const riskIndex=groups.findIndex(group=>JSON.stringify(group).includes('主要风险'));
-  const auxiliaryIndex=groups.findIndex(group=>JSON.stringify(group).includes('辅助信息'));
+  const riskIndex=groups.findIndex(group=>JSON.stringify(group).includes('重点风险'));
+  const auxiliaryIndex=groups.findIndex(group=>JSON.stringify(group).includes('报告与操作'));
   assert.equal(decisionIndex,riskIndex+1);
   assert.ok(riskIndex<decisionIndex);
   assert.ok(decisionIndex<auxiliaryIndex);
-  assert.equal(groups.length,6);
+  assert.equal(groups.length,5);
   assert.equal(groups[decisionIndex].background_style,color);
   assert.match(JSON.stringify(groups[decisionIndex]),new RegExp(status));
   const actions=groups[decisionIndex].columns[0].elements.filter(element=>element.tag==='button');
@@ -67,14 +84,14 @@ test('a followed visual-review project explains the review step and exposes the 
  const action=card.body.elements.flatMap(element=>element.columns?.[0]?.elements||[]).find(element=>element.text?.content==='复核后生成待补初稿');
  assert.equal(action.disabled,false);
 });
-test('company review is rendered inside the existing project card as a compact useful summary',()=>{
+test('company review details are hidden from the concise decision card',()=>{
  const taskId='task-1',runId='11111111-1111-4111-8111-111111111111';
  const companyMatchCard={taskId,runId,documentVersion:1,scopeType:'group',scopeId:'oc_test',sourceCardMessageId:'om_card',selectedCompanyId:'company-a',selectedCompanyProfileVersion:'profile-a',companies:[{companyId:'company-a',companyName:'甲公司',profileVersion:'profile-a',enabled:true}]};
  const p={id:'p',taskId,version:'1',companyId:'公司',messageId:'om_card',input:{companyMatchCard,handoff:{task:{taskId,title:'测试项目'},requirements:[],companyMatch:{companyId:'company-a',companyName:'甲公司',profileVersion:'profile-a',syncStatus:'synced',qualificationCount:2,counts:{profileEvidenceSatisfied:1,pendingReview:1,gaps:0}}}},assessment:{decision:'review',blockers:[],actions:[]},humanDecision:null};
  const companyMatchReview={taskId,runId,companyId:'company-a',companyProfileVersion:'profile-a',counts:{confirmed:1,pending:1,gaps:0,notApplicable:0},items:[{id:'q-1',requirement:'提供有效营业执照',evidenceRequirement:'营业执照复印件',matchStatus:'confirmed_met',page:4},{id:'q-2',requirement:'提供本年度社保证明',evidenceRequirement:'社保缴纳证明',matchStatus:'unconfirmed',page:5}]};
  const text=JSON.stringify(buildCard(p,null,0,{companyMatchReview}));
- for(const expected of ['公司匹配复核','已核验 1','待核验 1','明确缺口 0','提供有效营业执照','第4页','营业执照复印件','提供本年度社保证明'])assert.match(text,new RegExp(expected));
- assert.match(text,/刷新公司匹配复核/);assert.doesNotMatch(text,/company\/a\.pdf/);
+ for(const hidden of ['公司匹配复核','提供有效营业执照','第4页','营业执照复印件','提供本年度社保证明','刷新公司匹配复核'])assert.doesNotMatch(text,new RegExp(hidden));
+ assert.match(text,/跟进建议|资格结论/);assert.doesNotMatch(text,/company\/a\.pdf/);
 });
 test('standalone writing portal card supports bids that have no preread report',()=>{
  const card=buildWritingPortalCard();
@@ -106,7 +123,7 @@ test('decision card shows a one-screen bid brief instead of paginated source cla
  ];
  const p={id:'p',version:'v1',companyId:'隆创信息有限公司',input:{deadline:'2026-09-30T09:30:00+08:00',handoff:{task:{title:'测试项目'},requirements}},assessment:{decision:'review',blockers:['q-person:verified_evidence_missing','r-sign:structured_rule_missing'],actions:['request_verification','defer'],items:[{requirementId:'q-company',key:'资格要求',category:'qualification',status:'satisfied',reasons:[]},{requirementId:'q-person',key:'资格要求',category:'qualification',status:'review',reasons:['verified_evidence_missing']},{requirementId:'r-sign',key:'废标条款',category:'redline',status:'not_satisfied',reasons:['manual_result_not_satisfied']}]},humanDecision:null};
  const text=JSON.stringify(buildCard(p,null,0,{now:Date.parse('2026-09-10T00:00:00+08:00')}));
- for(const expected of ['资格结论：暂缓核实','商务判断：待测算','明确不满足 1','待核验 1','已核验满足 1','预算/最高限价：300万元','工期/服务期：合同后30日','主要风险','下一步（最多3项）'])assert.match(text,new RegExp(expected));
+ for(const expected of ['资格结论：暂缓核实','商务判断：待测算','不满足 1','待核验 1','预算/最高限价：300万元','工期/服务期：合同后30日','重点风险'])assert.match(text,new RegExp(expected));
  assert.doesNotMatch(text,/预读条款摘录|上一页条款|下一页条款/);
  assert.match(text,/距截止 20 天/);
 });
@@ -259,8 +276,9 @@ test('a scheduled project card rebind creates one new active card, retires the o
  const calls=[];const client={getMessages:async ids=>ids.map(messageId=>({messageId,chatId:'formal',messageType:'interactive',content:'{}',deleted:false})),sendCard:async(chat,card,uuid)=>{calls.push({kind:'send',chat,card,uuid});return'om_new';},updateCard:async(messageId,card)=>calls.push({kind:'update',messageId,card})};
  await deliverOutbox({store,client,mode:'production',chatId:'formal',allowedChats:['formal'],clock:()=>now});
  assert.equal(calls.filter(call=>call.kind==='send').length,1);assert.deepEqual(calls.filter(call=>call.kind==='update').map(call=>call.messageId),['om_new','om_old']);
- const activeCard=calls.find(call=>call.kind==='update'&&call.messageId==='om_new').card,reviewButton=activeCard.body.elements.flatMap(element=>element.columns?.[0]?.elements??[]).find(element=>element.text?.content==='查看公司匹配复核');
- assert.equal(reviewButton.behaviors[0].value.sourceCardMessageId,'om_new');
+ const activeCard=calls.find(call=>call.kind==='update'&&call.messageId==='om_new').card;
+ assert.doesNotMatch(JSON.stringify(activeCard),/查看公司匹配复核/);
+ assert.match(JSON.stringify(activeCard),/确认跟进/);
  assert.doesNotMatch(JSON.stringify(calls.at(-1).card),/"type":"callback"/);assert.match(JSON.stringify(calls.at(-1).card),/请使用最新项目卡/);
  assert.equal(store.getProject('project').messageId,'om_new');assert.equal(store.getPendingCardRebind('project','formal'),null);
  await deliverOutbox({store,client,mode:'production',chatId:'formal',allowedChats:['formal'],clock:()=>now+60000});assert.equal(calls.filter(call=>call.kind==='send').length,1);

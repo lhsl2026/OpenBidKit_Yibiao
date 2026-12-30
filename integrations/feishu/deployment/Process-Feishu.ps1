@@ -1,6 +1,35 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Invoke-FeishuSupervisorLoop {
+    param([Parameter(Mandatory = $true)][scriptblock]$Run, [Parameter(Mandatory = $true)][scriptblock]$NotifyFailure, [scriptblock]$Pause = { Start-Sleep -Seconds 60 }, [scriptblock]$StopRequested = { $false }, [string]$DataRoot)
+    $mutex = $null; $owned = $false; $stopPath = $null
+    try {
+      if ($DataRoot) {
+        $root = (Resolve-Path -LiteralPath $DataRoot).Path
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($root.ToLowerInvariant()))).Replace('-','') } finally { $sha.Dispose() }
+        $mutex = [Threading.Mutex]::new($false, ('Global\OpenBidKitFeishuLauncher-' + $hash))
+        try { $owned = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned = $true }
+        if (-not $owned) { return 0 }
+        $stopPath = Join-Path $root 'startup.stop'
+        # An explicit new start clears only this installation's old stop marker.
+        if (Test-Path -LiteralPath $stopPath) { Remove-Item -LiteralPath $stopPath }
+      }
+      while ($true) {
+        if ((& $StopRequested) -or ($stopPath -and (Test-Path -LiteralPath $stopPath))) { return 0 }
+        try { $code = [int](& $Run) } catch { $code = 1 }
+        # A verified control stop is intentional; never resurrect it.
+        if ($code -eq 0) { return 0 }
+        try { & $NotifyFailure | Out-Null } catch { [Console]::Error.WriteLine('supervisor_notice_unavailable') }
+        & $Pause
+      }
+    } finally {
+      if ($owned) { $mutex.ReleaseMutex() }
+      if ($mutex) { $mutex.Dispose() }
+    }
+}
+
 function ConvertFrom-FeishuJson {
     param([string]$Json)
     if ((Get-Command ConvertFrom-Json -ErrorAction Stop).Parameters.ContainsKey('DateKind')) {

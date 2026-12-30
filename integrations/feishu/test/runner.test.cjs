@@ -104,3 +104,14 @@ test('terminal five-module delivery hands the shared card back to OpenBid exactl
  await runner.tick();let current=store.getProject(project.id);assert.equal(current.humanDecision,'follow');assert.equal(current.revision,3);assert.equal(store.listOutbox(Infinity).filter(row=>row.project_id===project.id).length,1);
  store.db.prepare('UPDATE watches SET next_at=0').run();now+=1;await runner.tick();current=store.getProject(project.id);assert.equal(current.revision,3);assert.equal(store.listOutbox(Infinity).filter(row=>row.project_id===project.id).length,1);
 });
+
+test('five-module review polling refreshes its original card once without resetting the human decision',async t=>{
+ const {createWorkflow}=require('../workflow.cjs');const store=createStore(':memory:');let now=1000;
+ const handoff={schemaVersion:'1.0',task:{taskId:'task',title:'原项目'},snapshot:{documentVersion:'1',reportId:'report',checksum:'a'.repeat(64),generatedAt:'2026-10-15T01:00:00Z'},latestDocumentVersion:'1',status:'needs_manual',requirements:[],warnings:[],evidence:[]};
+ const workflow=createWorkflow({store,assess:()=>({decision:'review',items:[],blockers:[],actions:[]}),clock:()=>now,chatId:'formal',operatorIds:['operator']});
+ const project=workflow.ingest({companyId:'company',handoff});store.bindMessage(project.id,'om_original');store.decide(project.id,'hold','operator',now);store.db.prepare('UPDATE outbox SET delivered=1').run();store.watch('task',{companyId:'company'});
+ const run={engine:'five_module',runId:'11111111-1111-4111-8111-111111111111',documentVersion:1,currentModule:'preprocess',manualReviewReason:'sparse_page_requires_visual_review',manualReviewPages:[{pageNumber:1}]};
+ const runner=createRunner({store,config:{companyId:'company',sourceChats:[],sourceSenders:[],mode:'disabled',summaryHour:18,radarPolling:{enabled:false}},workflow,preread:{getHandoff:async()=>handoff,getTenderRun:async()=>run},clock:()=>now});t.after(async()=>{await runner.close();store.close();});
+ await runner.tick();assert.deepEqual(store.get('preread-run-status:'+project.id),run);let current=store.getProject(project.id);assert.equal(current.humanDecision,'hold');assert.equal(current.messageId,'om_original');const revision=current.revision;
+ store.db.prepare('UPDATE watches SET next_at=0').run();now++;await runner.tick();current=store.getProject(project.id);assert.equal(current.revision,revision);assert.equal(current.humanDecision,'hold');assert.equal(store.listOutbox(Infinity).filter(row=>row.project_id===project.id).length,1);
+});

@@ -34,7 +34,7 @@ function createDocumentRecovery({store,config,provider,storage,attach,reconcile,
   const ids=[];
   for(let i=0;i<results.length;i++){
    const result=results[i],project=projects[i],url=officialUrl(project?.officialUrl),acquisition=result?.acquisition;
-   if(result?.status!=='triggered'||!uuid(result.taskId)||acquisition?.status!=='waiting_upload'||acquisition.errorCode!=='complete_tender_document_missing'||!uuid(acquisition.actionId)||!url)continue;
+   if(result?.status!=='triggered'||!uuid(result.taskId)||acquisition?.status!=='waiting_upload'||!['complete_tender_document_missing','source_unavailable','download_failed'].includes(acquisition.errorCode)||!uuid(acquisition.actionId)||!url)continue;
    const id=key('document-recovery',result.taskId,acquisition.actionId),existing=store.get(PREFIX+id);
    if(existing){if(existing.sourceUrl!==url)continue;if(!existing.sourceInboxId&&typeof meta.inboxId==='string')save({...existing,sourceInboxId:meta.inboxId});ids.push(id);continue;}
    const job={id,stage:'download',taskId:result.taskId,actionId:acquisition.actionId,sourceUrl:url,...(typeof project.title==='string'&&project.title.trim()?{projectTitle:project.title.trim()}:{}),...(typeof meta.inboxId==='string'?{sourceInboxId:meta.inboxId}:{}),...(typeof project.sourceMessageId==='string'?{sourceMessageId:project.sourceMessageId}:{}),createdAt:clock(),updatedAt:clock(),error:null};
@@ -135,7 +135,11 @@ function createDocumentRecovery({store,config,provider,storage,attach,reconcile,
     save({...job,stage:'attaching',updatedAt:clock()});let response;
     try{response=await (attach??post)({taskId:job.taskId,body:{chatId:config.chatId,manualActionId:job.actionId,actorId:config.operatorIds[0],candidate:{url:url.href,fileName:path.basename(sourcePath),officialCategory:job.documentCategory==='announcement_attachment'?'announcement_attachment':'tender_document'}},signal});}catch{own();save({...job,stage:'reconciling',nextAt:clock(),error:'document_attach_unknown',updatedAt:clock()});return;}
     if(!active(job))return;
-    const acquired=response?.acquisition;if(!['acquired','duplicate'].includes(acquired?.status)||typeof acquired.documentId!=='string'||!acquired.documentId){save({...job,stage:'reconciling',nextAt:clock(),error:'document_attach_unknown',updatedAt:clock()});return;}
+    const acquired=response?.acquisition;
+    if(acquired?.status==='waiting_upload'){
+     manual(job,['source_unavailable','download_failed','complete_tender_document_missing','wrong_content_type','unsupported_format','login_required','captcha_required','ca_required','payment_required'].includes(acquired.errorCode)?acquired.errorCode:'document_attach_rejected');return;
+    }
+    if(!['acquired','duplicate'].includes(acquired?.status)||typeof acquired.documentId!=='string'||!acquired.documentId){save({...job,stage:'reconciling',nextAt:clock(),error:'document_attach_unknown',updatedAt:clock()});return;}
     if(job.documentCategory==='announcement_attachment'){
      const next={...job,stage:'monitoring',partialSha256:job.sha256,partialDocumentId:acquired.documentId,partialDocumentVersion:acquired.documentVersion,nextAt:clock()+MONITOR_INTERVAL_MS,updatedAt:clock(),error:null};save(next);return;
     }

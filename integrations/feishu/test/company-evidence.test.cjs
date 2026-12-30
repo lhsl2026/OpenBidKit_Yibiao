@@ -103,14 +103,19 @@ test('profile synchronization is idempotent and failed imports make it unready',
       };
     },
   };
-  const sync = createCompanyEvidenceSync({ store, client, companyId: COMPANY });
+  let currentTime = new Date('2026-10-08T02:00:00.000Z');
+  const sync = createCompanyEvidenceSync({ store, client, companyId: COMPANY, now: () => currentTime });
   const built = buildCompanyEvidenceProfile({ records: [performance()] }, { companyId: COMPANY });
   await sync.replace(built);
   await sync.replace(built);
   assert.equal(calls, 1);
   assert.deepEqual(canonical.qualifications, [wikiQualification]);
   assert.equal(canonical.performances.length, 1);
-  assert.deepEqual(sync.status(), { ready: true, sourceType: 'bid_vault', profileVersion: built.collection.companies[0].profileVersion, coverage: built.coverage });
+  assert.deepEqual(sync.status(), { ready: true, sourceType: 'bid_vault', profileVersion: built.collection.companies[0].profileVersion, syncedAt: currentTime.toISOString(), coverage: built.coverage });
+  currentTime = new Date('2026-10-08T08:01:00.000Z');
+  await sync.replace(built);
+  assert.equal(calls, 2);
+  assert.equal(sync.status().syncedAt, currentTime.toISOString());
 
   const failed = createCompanyEvidenceSync({ store: { get: () => undefined, set: () => {} }, client: { importCompanyProfileSource: async () => { throw Error('remote detail'); } }, companyId: COMPANY });
   await assert.rejects(() => failed.replace(built), /company_profile_sync_failed/);

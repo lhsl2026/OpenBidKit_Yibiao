@@ -14,8 +14,8 @@ function documentResult(value){
  return{token:value.token,url:u.href};
 }
 function createDriveArchiveClient(options,{runImpl=run}={}){
- async function cli(args,{cwd,signal}={}){
-  const {stdout}=await runImpl(options.cliPath,['drive',...args,'--as',options.identity,'--profile',options.profile,'--format','json'],{cwd,signal,windowsHide:true,timeout:180000,maxBuffer:1024*1024,env:{...process.env,LARKSUITE_CLI_NO_UPDATE_NOTIFIER:'1',LARKSUITE_CLI_NO_SKILLS_NOTIFIER:'1'}});
+ async function cli(args,{cwd,signal,domain='drive'}={}){
+  const {stdout}=await runImpl(options.cliPath,[domain,...args,'--as',options.identity,'--profile',options.profile,'--format','json'],{cwd,signal,windowsHide:true,timeout:180000,maxBuffer:1024*1024,env:{...process.env,LARKSUITE_CLI_NO_UPDATE_NOTIFIER:'1',LARKSUITE_CLI_NO_SKILLS_NOTIFIER:'1'}});
   const result=JSON.parse(stdout);if(result?.ok!==true||!result.data)throw Error('report_drive_failed');return result.data;
  }
  return{
@@ -23,6 +23,11 @@ function createDriveArchiveClient(options,{runImpl=run}={}){
   pollImport:({ticket,signal})=>cli(['+task_result','--scenario','import','--ticket',ticket],{signal}),
   grantGroup:({token,chatId,signal})=>cli(['+member-add','--token',token,'--type','docx','--member-id',chatId,'--member-type','openchat','--perm','view','--yes'],{signal}),
   async hasGroup({token,chatId,signal}){const data=await cli(['+member-list','--token',token,'--type','docx'],{signal});return Array.isArray(data.items)&&data.items.some(m=>m.member_type==='openchat'&&m.member_id===chatId&&['view','edit','full_access'].includes(m.perm));}
+  ,async verifyReport({token,sourceChecksum,sourceUrl,signal}){
+   const data=await cli(['+fetch','--doc',token,'--doc-format','markdown','--scope','keyword','--keyword','文件版本与报告状态|源文件入口|SHA-256'],{signal,domain:'docs'});
+   const content=data.document?.content??'';
+   return content.includes('文件版本与报告状态')&&content.includes(checksum(sourceChecksum))&&(!sourceUrl||content.includes(sourceUrl));
+  }
  };
 }
 function createReportArchive({store,config,preread,client,assertOwnership=()=>{},clock=Date.now}){
@@ -42,9 +47,15 @@ function createReportArchive({store,config,preread,client,assertOwnership=()=>{}
   if(JSON.stringify(input)===JSON.stringify(p.input))return;
   store.transaction(()=>{store.db.prepare('UPDATE projects SET payload=? WHERE id=?').run(JSON.stringify(input),p.id);store.touchCard(p.id,clock());});
  }
- function bindDecisionFacts(project,decisionFacts){
+ function bindDecisionFacts(project,decisionFacts,pub){
   const p=store.getProject(project.id);if(!active(p)||identity(p)!==identity(project))return project;
-  const input={...p.input,decisionFacts};if(JSON.stringify(input)===JSON.stringify(p.input))return p;
+  const input={...p.input,decisionFacts};
+  const archived=pub?.existing,source=pub?.knowledgeContent?.sourceTrace?.sourceUrl;
+  try{
+   const url=new URL(source);
+   if(validToken(archived?.sourceFileToken)&&String(archived.sourceDocumentVersion)===p.version&&url.protocol==='https:'&&!url.username&&!url.password&&!url.port&&!url.search&&!url.hash&&/(^|\.)(feishu\.cn|larksuite\.com)$/.test(url.hostname)&&url.pathname==='/file/'+archived.sourceFileToken)input.sourceUrl=url.href;
+  }catch{}
+  if(JSON.stringify(input)===JSON.stringify(p.input))return p;
   store.transaction(()=>{store.db.prepare('UPDATE projects SET payload=? WHERE id=?').run(JSON.stringify(input),p.id);store.touchCard(p.id,clock());});
   return{...p,input};
  }
@@ -88,7 +99,7 @@ function localMarkdown(job){
    let pub;try{pub=await publicationFor(p);}catch{own();bind(p,null);store.set('report-archive-check:'+p.id,{nextAt:clock()+60000,error:'report_publication_unavailable'});return;}
    own();const current=store.getProject(p.id);if(!active(current)||identity(current)!==identity(p))return;
    const decisionFacts=extractDecisionFacts(pub.knowledgeContent,{reportId:p.input.handoff.snapshot.reportId,reportVersion:p.input.handoff.snapshot.reportVersion,documentVersion:pub.documentVersion,checksum:p.checksum});
-   const decisionProject=bindDecisionFacts(current,decisionFacts);
+   const decisionProject=bindDecisionFacts(current,decisionFacts,pub);
    const reportVersion=p.input.handoff.snapshot.reportVersion;
    const sameSource=j=>j.target===target()&&j.projectId===p.id&&j.reportId===p.input.handoff.snapshot.reportId&&String(j.documentVersion)===p.version&&j.checksum===p.checksum;
    const prior=list().filter(sameSource);
@@ -98,7 +109,7 @@ function localMarkdown(job){
    let id=key('report-archive',target(),identity(p),pub.contentHash),job=store.get(PREFIX+id);
    if(!job){const matches=prior.filter(j=>j.reportVersion===reportVersion&&j.contentHash===pub.contentHash);if(matches.length>1){bind(p,null);store.set('report-archive-check:'+p.id,{nextAt:clock()+60000,error:'report_archive_ambiguous'});return;}if(matches.length===1){job=matches[0];id=job.id;}}
    if(p.input.reportArchive?.id!==id)bind(p,null);
-   if(!job){job={id,projectId:p.id,taskId:p.taskId,reportId:p.input.handoff.snapshot.reportId,reportVersion,checksum:p.checksum,documentVersion:pub.documentVersion,projectKey:pub.projectKey,contentHash:pub.contentHash,decisionFacts,sourceMarkdownContent:pub.markdownContent,markdownContent:composeDecisionReport(decisionProject,pub.markdownContent,{now:clock()}),formatVersion:'decision-brief-v2',title:pub.title.slice(0,60)+' — 预读报告 v'+pub.documentVersion+' '+reportVersion+' '+pub.contentHash.slice(0,8),target:target(),folderToken:options.folderToken,chatId:config.chatId,stage:'queued',createdAt:clock()};save(job);}
+   if(!job){job={id,projectId:p.id,taskId:p.taskId,reportId:p.input.handoff.snapshot.reportId,reportVersion,checksum:p.checksum,sourceUrl:decisionProject.input.sourceUrl,documentVersion:pub.documentVersion,projectKey:pub.projectKey,contentHash:pub.contentHash,decisionFacts,sourceMarkdownContent:pub.markdownContent,markdownContent:composeDecisionReport(decisionProject,pub.markdownContent,{now:clock()}),formatVersion:'decision-brief-v2',title:pub.title.slice(0,60)+' — 预读报告 v'+pub.documentVersion+' '+reportVersion+' '+pub.contentHash.slice(0,8),target:target(),folderToken:options.folderToken,chatId:config.chatId,stage:'queued',createdAt:clock()};save(job);}
    if(job.target!==target())return;
    const drive=client??createDriveArchiveClient(options);
    if(job.stage==='published'){bind(p,job);return;}
@@ -122,6 +133,8 @@ function localMarkdown(job){
    if(['granting','verifying'].includes(job.stage)){
     let verified;try{verified=await drive.hasGroup({token:job.token,chatId:job.chatId,signal});}catch{own();save({...job,stage:'verifying',error:'report_permission_check_failed'});return;}
     own();if(!verified){manual(job,'report_permission_unverified');return;}
+    let contentVerified;try{contentVerified=await drive.verifyReport({token:job.token,sourceChecksum:job.checksum,sourceUrl:job.sourceUrl,signal});}catch{own();save({...job,stage:'verifying',error:'report_content_check_failed'});return;}
+    own();if(!contentVerified){manual(job,'report_content_unverified');return;}
     const published={...job,stage:'published',error:null,publishedAt:clock()};save(published);bind(p,published);return;
    }
   }finally{running=false;}
@@ -132,7 +145,7 @@ function localMarkdown(job){
   if(result?.ready===false&&validToken(result.ticket))save({...job,stage:'polling',ticket:result.ticket,error:null});
   else save({...job,...documentResult(result),stage:'imported',error:null});
  }
- function recheckPermission(id){assertOwnership();const job=store.get(PREFIX+id);if(!allowed()||job?.target!==target()||job.stage!=='manual'||job.error!=='report_permission_unverified')throw Error('report_reconcile_invalid');save({...job,stage:'verifying',error:null});}
+ function recheckPermission(id){assertOwnership();const job=store.get(PREFIX+id);if(!allowed()||job?.target!==target()||job.stage!=='manual'||!['report_permission_unverified','report_content_unverified'].includes(job.error))throw Error('report_reconcile_invalid');save({...job,stage:'verifying',error:null});}
  return{tick,list,reconcileImport,recheckPermission};
 }
 module.exports={createReportArchive,createDriveArchiveClient};

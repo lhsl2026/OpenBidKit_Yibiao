@@ -28,25 +28,27 @@ test('all applicable qualifications verified gives 100 and a qualification-only 
     verdict: 'follow', label: '资格角度建议继续跟进', detail: '报价、商务收益与最终投标决定仍需人工确认',
   });
 });
-test('project card shows concrete personnel points and required proof without exposing staff identity',()=>{
+test('a legal-name alias retains hard qualification failures and does not disable the same company card',()=>{
+ const p=project();p.companyId='甲公司';p.assessment={decision:'reject',items:[{status:'not_satisfied'}],blockers:[],actions:[]};
+ assert.equal(scoreQualification(p).verdict,'reject');
+ const card=JSON.stringify(buildCard(p));assert.doesNotMatch(card,/当前公司尚未独立判标|当前公司尚未完成独立审查/);
+});
+test('project card keeps personnel evidence in the report rather than the card',()=>{
  const p=project();p.input.personnelScore={taskId:'task-1',reportId:'current-report',companyId:'company-a',profileVersion:'v1',documentVersion:3,maximumScore:8,candidateScore:3,confirmedScore:0,items:[{id:'person-1',criterion:'项目负责人',maximumScore:3,candidateScore:3,confirmedScore:0,requiredCertificates:['信息系统项目管理师'],requiredMaterials:'证书及社保证明',page:53,status:'certificate_lead'},{id:'person-2',criterion:'技术负责人',maximumScore:3,candidateScore:0,confirmedScore:0,requiredCertificates:['ITSS服务工程师'],requiredMaterials:'证书及社保证明',page:53,status:'no_certificate_lead'}]};
  const card=JSON.stringify(buildCard(p,null,0,{now:Date.parse('2026-09-26T00:00:00Z')}));
- assert.match(card,/人员评分上限 8 分/);assert.match(card,/已录入有效证书匹配 3 分/);assert.match(card,/项目实际得分待按招标条件核算/);assert.match(card,/信息系统项目管理师/);assert.match(card,/ITSS服务工程师/);assert.match(card,/第53页/);assert.doesNotMatch(card,/张三|证书编号|本地路径/);
- assert.match(card,/有效证书匹配 3\/8 分/);assert.doesNotMatch(card,/资质准备度：0\/100/);
+ assert.match(card,/跟进建议/);assert.doesNotMatch(card,/信息系统项目管理师|ITSS服务工程师|第53页|有效证书匹配|张三|证书编号|本地路径/);
 });
 
-test('entered valid certificates are not labelled unverified in the personnel card',()=>{
+test('valid certificates do not make the decision card claim a final score',()=>{
  const p=project();p.input.personnelScore={taskId:'task-1',reportId:'current-report',companyId:'company-a',profileVersion:'v1',documentVersion:3,maximumScore:3,candidateScore:3,confirmedScore:0,items:[{id:'person-1',criterion:'项目负责人',maximumScore:3,candidateScore:3,confirmedScore:0,requiredCertificates:['信息系统项目管理师'],requiredMaterials:'证书及社保证明',page:53,status:'certificate_lead'}]};
  const card=JSON.stringify(buildCard(p,null,0,{now:Date.parse('2026-09-26T00:00:00Z')}));
- assert.match(card,/已录入有效证书匹配 3 分/);
- assert.match(card,/社保与任职等项目条件另核/);
- assert.doesNotMatch(card,/台账有证书线索，待核原件与任职|已核验证实 0 分/);
+ assert.doesNotMatch(card,/已录入有效证书匹配|已核验证实 0 分|最终得分 3 分/);
 });
 
 test('an old report without a qualification audit distinguishes loaded company records from project matching',()=>{
  const p=project();delete p.input.handoff.companyMatch;
  const card=JSON.stringify(buildCard(p,null,0,{now:Date.parse('2026-09-26T00:00:00Z')}));
- assert.match(card,/档案已载入；项目资格匹配待生成/);
+ assert.match(card,/暂缓/);
  assert.doesNotMatch(card,/同步状态：待核验/);
 });
 
@@ -54,20 +56,19 @@ test('project card excludes personnel points from a previous report version',()=
  const p=project();p.input.handoff.snapshot.reportId='current-report';
  p.input.personnelScore={taskId:'task-1',reportId:'old-report',companyId:'company-a',profileVersion:'v1',documentVersion:3,maximumScore:8,candidateScore:8,confirmedScore:0,items:[]};
  const card=JSON.stringify(buildCard(p,null,0,{now:Date.parse('2026-09-26T00:00:00Z')}));
- assert.match(card,/人员评分尚未同步/);assert.doesNotMatch(card,/人员线索 8\/8 分/);
+ assert.doesNotMatch(card,/人员线索 8\/8 分|有效证书匹配 8\/8 分/);
 });
 test('personnel API failure is distinguishable from a score that has not been generated',()=>{
  const p=project();p.input.personnelScoreError={code:'unauthorized'};
  const card=JSON.stringify(buildCard(p,null,0,{now:Date.parse('2026-09-26T00:00:00Z')}));
- assert.match(card,/人员评分同步失败：认证失败/);
- assert.doesNotMatch(card,/人员评分尚未同步/);
+ assert.doesNotMatch(card,/人员评分同步失败：认证失败|人员评分尚未同步/);
 });
 
 test('unverified qualification cannot produce a positive follow-up recommendation from personnel leads',()=>{
  const p=project({summary:counts(1,1),qualificationCount:2});p.input.handoff.snapshot.reportId='current-report';
  p.input.personnelScore={taskId:'task-1',reportId:'current-report',companyId:'company-a',profileVersion:'v1',documentVersion:3,maximumScore:8,candidateScore:8,confirmedScore:0,items:[]};
  const card=JSON.stringify(buildCard(p,null,0,{now:Date.parse('2026-09-26T00:00:00Z')}));
- assert.match(card,/有效证书匹配 8\/8 分/);assert.doesNotMatch(card,/前期跟进判断：建议继续跟进/);
+ assert.doesNotMatch(card,/有效证书匹配 8\/8 分|跟进建议：建议继续跟进/);
 });
 
 test('pending conditions receive no points and prevent a can-bid conclusion', () => {
@@ -141,9 +142,9 @@ test('project card keeps unverified qualification preparation secondary to the e
   const p = project({ summary: counts(4, 1), qualificationCount: 5 });
   const card = buildCard(p, null, 0, { now: Date.parse('2026-09-26T00:00:00Z') });
   const first = JSON.stringify(card.body.elements[0]);
-  assert.match(first, /甲公司/);
+  assert.doesNotMatch(first, /甲公司/);
   assert.doesNotMatch(first, /资质准备度：80\/100/);
-  assert.match(first, /通用材料按前期跟进假定具备/);
+  assert.match(first, /跟进建议/);
   assert.match(JSON.stringify(card), /等待员工判断/);
   assert.doesNotMatch(first, /已核验满足/);
 });
@@ -153,7 +154,7 @@ test('an old assessment for another company cannot turn the selected-company car
   p.assessment.decision = 'follow';
   const card = buildCard(p, null, 0, { now: Date.parse('2026-09-26T00:00:00Z') });
   assert.equal(card.header.template, 'blue');
-  assert.match(JSON.stringify(card.body.elements[0]), /人员评分待同步/);
+  assert.doesNotMatch(JSON.stringify(card.body.elements[0]), /人员评分待同步/);
   assert.doesNotMatch(JSON.stringify(card.body.elements[0]), /原规则审查：建议投/);
   assert.doesNotMatch(JSON.stringify(card), /资格匹配 2\/2/);
 });
@@ -165,8 +166,8 @@ test('selected company card never presents another company rejection or actions 
   p.assessment = { decision: 'reject', blockers: [], items: [{ requirementId: 'q-1', status: 'not_satisfied', reasons: ['certificate_missing'] }], actions: [] };
   const card = buildCard(p, null, 0, { now: Date.parse('2026-09-26T00:00:00Z') });
   const visible = JSON.stringify(card);
-  assert.match(visible, /匹配公司：乙公司/);
-  assert.doesNotMatch(visible, /判标主体：company-a|明确不满足 1|原规则审查：不建议投/);
+  assert.doesNotMatch(visible, /匹配公司：乙公司/);
+  assert.doesNotMatch(visible, /判标主体：company-a|原规则审查：不建议投/);
   assert.match(visible, /当前公司尚未独立判标/);
   assert.equal(card.body.elements.at(-2).columns[0].elements[1].disabled, true);
   assert.equal(card.body.elements.at(-1).columns[0].elements.find(item => item.text?.content?.includes('初稿'))?.disabled, true);

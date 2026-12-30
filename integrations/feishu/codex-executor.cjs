@@ -147,13 +147,25 @@ function inspectEventLine(line) {
   try { event = JSON.parse(line); } catch { fail('codex_event_invalid'); }
   if (!event || typeof event !== 'object' || Array.isArray(event)) fail('codex_event_invalid');
   if (Object.hasOwn(event, 'item')) {
-    if (!event.item || typeof event.item !== 'object' || !ALLOWED_ITEM_TYPES.has(event.item.type)) fail('codex_forbidden_item');
+    if (!event.item || typeof event.item !== 'object' || !ALLOWED_ITEM_TYPES.has(event.item.type)) {
+      process.stderr.write(JSON.stringify({
+        code: 'codex_forbidden_item',
+        eventType: typeof event.type === 'string' ? event.type.slice(0, 64) : null,
+        itemType: typeof event.item?.type === 'string' ? event.item.type.slice(0, 64) : null,
+      }) + '\n');
+      fail('codex_forbidden_item');
+    }
     return;
   }
   if (event.type === 'reasoning' || event.type === 'agent_message') return;
   if (typeof event.type !== 'string') fail('codex_event_invalid');
   if (event.type === 'turn.failed' || event.type === 'error') fail('codex_cli_failed');
   if (event.type === 'thread.started' || event.type === 'turn.started' || event.type === 'turn.completed') return;
+  process.stderr.write(JSON.stringify({
+    code: 'codex_forbidden_item',
+    eventType: event.type.slice(0, 64),
+    itemType: null,
+  }) + '\n');
   fail('codex_forbidden_item');
 }
 

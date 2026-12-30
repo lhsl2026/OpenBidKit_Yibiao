@@ -87,7 +87,7 @@ function buildCompanyEvidenceProfile(snapshot, { companyId, employmentEvidence =
   };
 }
 
-function createCompanyEvidenceSync({ store, client, companyId }) {
+function createCompanyEvidenceSync({ store, client, companyId, now = () => new Date() }) {
   if (!store || !client || !companyId) throw Error('company_profile_sync_not_configured');
   const stateKey = `company-profile-sync:${companyId}`;
   let current = store.get(stateKey);
@@ -95,20 +95,22 @@ function createCompanyEvidenceSync({ store, client, companyId }) {
     async replace(built) {
       const profileVersion = built?.collection?.companies?.[0]?.profileVersion;
       if (!profileVersion || built.collection.defaultCompanyId !== companyId) throw Error('company_profile_sync_invalid');
-      if (current?.sourceType === 'bid_vault' && current?.profileVersion === profileVersion && current?.ready === true) {
+      const lastSyncedAt = Date.parse(current?.syncedAt ?? '');
+      if (current?.sourceType === 'bid_vault' && current?.profileVersion === profileVersion && current?.ready === true && Number.isFinite(lastSyncedAt) && now().getTime() - lastSyncedAt < 6 * 60 * 60 * 1000) {
         current = { ...current, coverage: built.coverage };
         return current;
       }
       try {
+        const syncedAt = now().toISOString();
         const input = {
           sourceType: 'bid_vault',
           sourceVersion: profileVersion,
-          syncedAt: new Date().toISOString(),
+          syncedAt,
           collection: built.collection,
         };
         const result = await client.importCompanyProfileSource(input);
         if (result?.status !== 'company_profile_source_imported' || result.sourceType !== 'bid_vault' || result.sourceVersion !== profileVersion || result.sourceCompanyCount !== built.collection.companies.length) throw Error('company_profile_sync_invalid_receipt');
-        current = { ready: true, sourceType: 'bid_vault', profileVersion, coverage: built.coverage };
+        current = { ready: true, sourceType: 'bid_vault', profileVersion, syncedAt, coverage: built.coverage };
         store.set(stateKey, current);
         return current;
       } catch {

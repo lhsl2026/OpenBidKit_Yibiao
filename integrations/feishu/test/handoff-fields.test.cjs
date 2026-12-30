@@ -2,6 +2,9 @@ const {test}=require('node:test');const assert=require('node:assert/strict');
 const {deadlineFrom}=require('../main.cjs');const {buildCard}=require('../card.cjs');
 const {resolveDeadline}=require('../handoff-fields.cjs');
 const deadline=value=>({id:'basic:bidDeadline',key:'基础信息：bidDeadline',category:'basic',value,confidence:0.8,requiresConfirmation:false});
+test('accepts layout spaces in Chinese dates and no space after the day',()=>{
+ assert.equal(deadlineFrom({requirements:[deadline('2026年 11 月3日09时30分')]}),'2026-11-03T09:30:00+08:00');
+});
 test('recognizes the real preread deadline field and Chinese time while rejecting ambiguity and invalid dates',()=>{
  assert.equal(deadlineFrom({requirements:[deadline('2026年09月30日 09时30分00秒')]}),'2026-09-30T09:30:00+08:00');
  assert.equal(deadlineFrom({requirements:[deadline('2026年10月09日 09时30分 （北京时间）')]}),'2026-10-09T09:30:00+08:00');

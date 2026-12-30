@@ -7,6 +7,20 @@ const evidence = (quote, page = 6, confidence = 1) => ({ page, quote, section: '
 const row = (requirement, quote = requirement, page = 6, confidence = 1) => ({ id: requirement, requirement, evidence: evidence(quote, page, confidence) });
 const binding = { reportId: 'report-1', reportVersion: 'r2', documentVersion: 1, checksum: 'a'.repeat(64) };
 
+test('takes owner and deadline from explicit report basics rather than delivery locations', () => {
+  const facts=extractDecisionFacts({basicInformation:{
+    ownerName:{value:'台江县中等职业学校',evidence:evidence('采购人：台江县中等职业学校',1)},
+    bidDeadline:{value:'2026-11-03 09:30:00',evidence:evidence('投标截止时间：2026-11-03 09:30:00',5)},
+  }},binding);
+  assert.equal(facts.fields.owner.value,'台江县中等职业学校');
+  assert.equal(facts.fields.deadline.value,'2026-11-03 09:30:00');
+});
+
+test('does not display a delay penalty as a payment milestone',()=>{
+  const facts=extractDecisionFacts({contractRequirements:[row('乙方延期竣工，每日按合同总价0.05%支付违约金；累计至最终结算金额10%可解除合同。')]},binding);
+  assert.equal(facts.fields.payment.status,'missing');
+});
+
 test('extracts budget and ceiling when the currency unit is inside parentheses', () => {
   const facts = extractDecisionFacts({
     basicInformation: { budgetOrCeiling: { value: '未识别' } },

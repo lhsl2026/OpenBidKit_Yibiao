@@ -66,28 +66,35 @@ function companyProject(companies, selectedCompanyId) {
   };
 }
 
-test('one enabled company is fixed text with an auditable review action and no selector', () => {
+test('decision card keeps the decision and report entrance but hides company and personnel detail', () => {
+  const p = companyProject([{ companyId: 'company-a', companyName: '贵州甲公司', profileVersion: 'profile-a', enabled: true }], 'company-a');
+  p.input.reportUrl = 'https://tenant.feishu.cn/docx/report123';
+  p.input.personnelScore = { taskId: 'task-1', reportId: 'report-1', companyId: 'company-a', profileVersion: 'profile-a', documentVersion: 3, maximumScore: 8, candidateScore: 3, items: [{ criterion: '项目负责人', requiredCertificates: ['气象类高级职称'], maximumScore: 3, candidateScore: 3, requiredMaterials: '身份证和社保证明', page: 36 }] };
+  const card = buildCard(p, null, 0, { now: 1 });
+  const visible = JSON.stringify(card);
+  assert.match(visible, /前期跟进判断|资格结论/);
+  assert.match(visible, /预读报告/);
+  assert.match(visible, /确认跟进/);
+  assert.doesNotMatch(visible, /贵州甲公司|匹配公司|公司档案版本|company_match\.review|人员资质与得分机会|气象类高级职称|身份证和社保证明|有效证书匹配/);
+});
+
+test('one enabled company stays internal to the decision card', () => {
   const p = companyProject([{ companyId: 'company-a', companyName: '贵州甲公司', profileVersion: 'profile-a', enabled: true }], 'company-a');
   const card = buildCard(p, null, 0, { now: 1 });
   const serialized = JSON.stringify(card);
-  assert.match(serialized, /匹配公司/);
-  assert.match(serialized, /贵州甲公司/);
+  assert.doesNotMatch(serialized, /匹配公司|贵州甲公司/);
   assert.doesNotMatch(serialized, /select_static/);
-  assert.match(serialized, /company_match\.review/);
-  assert.match(serialized, /om_project_card/);
+  assert.doesNotMatch(serialized, /company_match\.review/);
 });
 
-test('multiple enabled companies render one select_static bound to the current project card', () => {
+test('multiple enabled companies do not expand the decision card', () => {
   const companies = [
     { companyId: 'company-a', companyName: '贵州甲公司', profileVersion: 'profile-a', enabled: true },
     { companyId: 'company-b', companyName: '贵州乙公司', profileVersion: 'profile-b', enabled: true },
   ];
   const card = buildCard(companyProject(companies, 'company-b'), null, 0, { now: 1 });
   const serialized = JSON.stringify(card);
-  assert.equal((serialized.match(/select_static/g) ?? []).length, 1);
-  assert.match(serialized, /company_match\.select/);
-  for (const identity of ['task-1', '11111111-1111-4111-8111-111111111111', 'om_project_card', 'oc_test', 'profile-b']) assert.match(serialized, new RegExp(identity));
-  assert.equal((serialized.match(/company_match\.review/g) ?? []).length, 1);
+  assert.doesNotMatch(serialized, /select_static|company_match\.select|company_match\.review|贵州乙公司/);
 });
 
 test('a sole implicit company cannot inherit another company’s decision or writing actions', () => {

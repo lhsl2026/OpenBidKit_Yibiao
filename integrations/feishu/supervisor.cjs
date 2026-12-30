@@ -97,7 +97,7 @@ async function cleanupRecorded({ dataRoot, mainPath, supervisorPath, executable 
     fs.unlinkSync(pidFile); return { ok: true };
   } finally { await new Promise(resolve => lock.close(resolve)); }
 }
-function createSupervisor({ dataRoot, entryPath = path.join(__dirname, 'main.cjs'), healthUrl, startupGraceMs = 90000, pollMs = 5000, restartDelayMs = 3000, probeTimeoutMs = 3000, stopGraceMs = 15000, stopChild = stopVerified, inspectProcess = processIdentity }) {
+function createSupervisor({ dataRoot, entryPath = path.join(__dirname, 'main.cjs'), healthUrl, startupGraceMs = 90000, pollMs = 5000, restartDelayMs = 3000, probeTimeoutMs = 3000, stopGraceMs = 15000, stopChild = stopVerified, inspectProcess = processIdentity, onHealthy = async () => {}, stopRequested = () => false }) {
   if (!Number.isFinite(startupGraceMs) || startupGraceMs < 70000) throw Error('startup_grace_too_short');
   for (const n of [pollMs, restartDelayMs, probeTimeoutMs, stopGraceMs]) if (!Number.isFinite(n) || n < 20) throw Error('supervisor_timing_invalid');
   const root = canonicalRoot(dataRoot), entry = fs.realpathSync.native(entryPath), supervisorPath = fs.realpathSync.native(process.argv[1]);
@@ -106,7 +106,7 @@ function createSupervisor({ dataRoot, entryPath = path.join(__dirname, 'main.cjs
   if (url.protocol !== 'http:' || !localAddresses.has(url.hostname.replace(/^\[|\]$/g, '')) || url.pathname !== '/health' || url.username || url.password || url.search || url.hash) throw Error('health_url_invalid');
   const logs = path.join(root, 'logs'); fs.mkdirSync(logs, { recursive: true });
   const pidFile = path.join(root, 'supervisor.pid.json'), instance = randomUUID();
-  let stopping = false, currentChild = null, owner = null, started = false;
+  let stopping = false, currentChild = null, owner = null, started = false, noticePending = null;
   const wake = new AbortController();
   const event = code => fs.appendFileSync(path.join(logs, 'supervisor.jsonl'), JSON.stringify({ time: new Date().toISOString(), code }) + '\n');
   function persist() { const temp = pidFile + '.' + instance; fs.writeFileSync(temp, JSON.stringify(owner), { mode: 0o600 }); fs.renameSync(temp, pidFile); }
@@ -149,11 +149,15 @@ function createSupervisor({ dataRoot, entryPath = path.join(__dirname, 'main.cjs
   async function monitor(child, exited) {
     const since = Date.now(); let healthy = false, failures = 0;
     while (!stopping && child.exitCode === null && child.signalCode === null) {
+      if(stopRequested()){stopping=true;wake.abort();break;}
       try {
         const response = await fetch(url, { redirect: 'error', signal: AbortSignal.any([wake.signal, AbortSignal.timeout(probeTimeoutMs)]) });
         await response.body?.cancel();
         if (response.status === 503) return 'health_ownership_lost';
-        if (response.ok) { healthy = true; failures = 0; } else failures++;
+        if (response.ok) {
+          healthy = true; failures = 0;
+          if(!noticePending)noticePending=Promise.resolve().then(()=>onHealthy({signal:wake.signal})).catch(()=>event('service_notice_failed')).finally(()=>{noticePending=null;});
+        } else failures++;
       } catch { failures++; }
       if ((healthy || Date.now() - since >= startupGraceMs) && failures >= 3) return 'health_probe_failed';
       await Promise.race([exited, pause(pollMs)]);
@@ -178,6 +182,7 @@ function createSupervisor({ dataRoot, entryPath = path.join(__dirname, 'main.cjs
       owner = { schema: 1, instance, pid: process.pid, birth: self.birth, executable: process.execPath, supervisorPath, dataRoot: root, childPath: entry, childPid: null, childBirth: null };
       persist(); event('supervisor_started');
       while (!stopping) {
+        if(stopRequested()){stopping=true;wake.abort();break;}
         const out = fs.openSync(path.join(logs, 'main.stdout.log'), 'a'), err = fs.openSync(path.join(logs, 'main.stderr.log'), 'a');
         let child;
         try { child = spawn(process.execPath, [entry], { cwd: __dirname, env: { ...process.env, BID_DATA_ROOT: root }, windowsHide: true, stdio: ['ignore', out, err] }); }
@@ -200,6 +205,7 @@ function createSupervisor({ dataRoot, entryPath = path.join(__dirname, 'main.cjs
     } catch (error) {
       event(currentChild ? 'child_stop_uncertain' : 'supervisor_start_failed'); throw error;
     } finally {
+      wake.abort();
       process.removeListener('SIGINT', signalStop); process.removeListener('SIGTERM', signalStop);
       // On an uncertain stop, retain metadata so the operator can identify the exact original process.
       if (!currentChild) { try { if (JSON.parse(fs.readFileSync(pidFile)).instance === instance) fs.unlinkSync(pidFile); } catch {} }
@@ -223,7 +229,19 @@ if (require.main === module) {
     if (command === 'cleanup') return console.log(JSON.stringify(await cleanupRecorded(d)));
     if (command === 'status' || command === 'stop') return console.log(JSON.stringify(await requestControl(d.dataRoot, command)));
     if (command !== 'run') throw Error('command_invalid');
-    await createSupervisor(d).start();
-  })().catch(() => { console.error('supervisor_failed'); process.exitCode = 1; });
+    const config = require('./service-notice.cjs').loadNoticeConfig();
+    config.dataRoot = d.dataRoot;
+    const notice = require('./service-notice.cjs').createServiceNotice({ config });
+    try {
+      await createSupervisor({ ...d, stopRequested: () => fs.existsSync(path.join(d.dataRoot,'startup.stop')), onHealthy: options => notice.recovered(options) }).start();
+    } catch(error) {
+      if(error.message==='supervisor_already_running'){
+        const active=await requestControl(d.dataRoot,'status');
+        const identity=await processIdentity(active.pid);
+        if(active.birth===identity?.birth&&samePath(active.dataRoot,d.dataRoot)&&samePath(active.childPath,d.mainPath)&&matchesEntry(identity,d.executable,d.supervisorPath))return;
+      }
+      throw error;
+    }
+  })().catch(error => { console.error(JSON.stringify({time:new Date().toISOString(),status:'supervisor_failed',code:require('./runtime-diagnostics.cjs').safeFailureCode(error)})); process.exitCode = 1; });
 }
 module.exports = { createSupervisor, requestControl, processIdentity, matchesEntry, stopVerified, cleanupRecorded, description };

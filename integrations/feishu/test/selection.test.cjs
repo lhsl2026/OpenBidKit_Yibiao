@@ -23,7 +23,9 @@ test('queue creates one stable Card 2.0 outbox entry and never calls preread',t=
  assert.equal(state.selectionToken,createHash('sha256').update([...ids].sort().join('\n')).digest('hex').slice(0,32));
  const rows=store.listOutbox(Infinity);assert.equal(rows.length,1);assert.equal(rows[0].project_id,null);assert.equal(rows[0].id,state.outboxId);
  const card=JSON.parse(rows[0].payload);assert.equal(card.schema,'2.0');assert.equal(card.body.elements.length,3);
- assert.match(card.body.elements[0].content,/进入处理队列/);
+ // A selection card cannot assert that automatic file acquisition succeeded.
+ assert.doesNotMatch(card.body.elements[0].content,/重点项目已进入处理队列/);
+ assert.match(card.body.elements[0].content,/是否已取得文件/);
  assert.match(card.body.elements[0].content,/第 1 步.*第 2 步/s);
  const form=card.body.elements[1],select=form.elements.find(e=>e.tag==='multi_select_static'),submit=form.elements.find(e=>e.form_action_type==='submit');
  assert.equal(form.tag,'form');assert.equal(select.name,'events');assert.deepEqual(select.options.map(o=>o.value),ids);

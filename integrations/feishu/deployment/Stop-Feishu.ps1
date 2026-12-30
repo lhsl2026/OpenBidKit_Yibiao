@@ -3,8 +3,9 @@ param([string]$DataRoot, [string]$EnvironmentFile, [string]$NodePath)
 . (Join-Path $PSScriptRoot 'Process-Feishu.ps1')
 
 $context = Get-FeishuContext -DataRoot $DataRoot -EnvironmentFile $EnvironmentFile -NodePath $NodePath
+[IO.File]::WriteAllText((Join-Path $context.dataRoot 'startup.stop'), [DateTime]::UtcNow.ToString('o'))
 $state = Read-FeishuState $context
-if (-not $state) { Write-Output 'No recorded Feishu supervisor; no process was stopped.'; return }
+if (-not $state) { Write-Output 'Startup recovery stop requested; no recorded supervisor process was stopped.'; return }
 $supervisorVerified = Test-FeishuProcess $context $state.pid $state.birth $context.supervisorPath
 if ($supervisorVerified) {
     $status = Invoke-FeishuControl $context 'status'

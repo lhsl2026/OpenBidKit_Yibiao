@@ -27,6 +27,14 @@ test('an implicitly selected sole company cannot act on another company assessme
  for(const action of ['follow','defer','decline','write'])assert.throws(()=>workflow.act({...base,eventId:'implicit-mismatch-'+action,action}),/company_assessment_mismatch/);
  assert.equal(store.getProject(p.id).humanDecision,null);
 });
+test('the same verified company legal-name alias can record a human follow decision',t=>{
+ const {workflow,store}=setup(t),value=input();value.companyId='甲公司';
+ value.companyMatchCard={companies:[{companyId:'company-a',companyName:'甲公司',profileVersion:'v1',enabled:true}]};
+ value.handoff.companyMatch={companyId:'company-a',companyName:'甲公司',profileVersion:'v1',syncStatus:'synced'};
+ const p=workflow.ingest(value);store.bindMessage(p.id,'m');
+ workflow.act({projectId:p.id,version:p.version,cardKey:store.key(p.input,p.assessment),actorId:'actor-test',chatId:'chat-test',messageId:'m',eventId:'same-company-follow',action:'follow'});
+ assert.equal(store.getProject(p.id).humanDecision,'follow');
+});
 test('unknown deadline and manual blocking cannot generate even when followed',t=>{const {workflow,store}=setup(t);const i=input();i.deadline='';i.handoff.status='needs_manual';const p=workflow.ingest(i);store.bindMessage(p.id,'m');const base={projectId:p.id,version:p.version,cardKey:store.key(p.input,p.assessment),actorId:'actor-test',chatId:'chat-test',messageId:'m'};workflow.act({...base,eventId:'f',action:'follow'});assert.throws(()=>workflow.act({...base,eventId:'w',action:'write'}),/not_ready/);});
 test('verified preread can generate a placeholder draft while company evidence is pending',t=>{
  const dir=mkdtempSync(path.join(tmpdir(),'bid-flow-placeholder-'));const store=createStore(path.join(dir,'flow.db'));t.after(()=>{store.close();rmSync(dir,{recursive:true,force:true});});

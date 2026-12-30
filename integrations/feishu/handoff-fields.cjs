@@ -4,7 +4,7 @@ function isDeadline(r){return r.category==='basic'&&r.id==='basic:bidDeadline'||
 function parseDeadline(value){
  value=String(value??'').replace(/\s*[（(]北京时间[）)]\s*$/u,'').trim();let iso=value;
  if(!/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d)?(?:Z|[+-]\d\d:\d\d)$/.test(iso)){
-  const m=value.match(/^(\d{4})[年/-](\d{1,2})[月/-](\d{1,2})日?\s+(\d{1,2})(?:[:：](\d{2})(?::(\d{2}))?|时(\d{2})分(?:(\d{2})秒)?)$/);
+  const m=value.match(/^(\d{4})\s*[年/-]\s*(\d{1,2})\s*[月/-]\s*(\d{1,2})\s*日?\s*(\d{1,2})(?:[:：](\d{2})(?::(\d{2}))?|\s*时\s*(\d{2})\s*分(?:\s*(\d{2})\s*秒)?)$/);
   if(!m)return '';iso=`${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}T${m[4].padStart(2,'0')}:${m[5]??m[7]}:${m[6]??m[8]??'00'}+08:00`;
  }
  const parts=iso.match(/^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)(?::(\d\d))?/);

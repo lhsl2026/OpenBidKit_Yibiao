@@ -11,6 +11,7 @@ const { createRunner } = require('./runner.cjs');
 const { createCardSource, toWorkflowAction } = require('./card-source.cjs');
 const { createPrereadCardRelay } = require('./preread-card-relay.cjs');
 const { createSelection } = require('./selection.cjs');
+const { createPrereadFeedback } = require('./preread-feedback.cjs');
 const { createDocumentRecovery } = require('./document-recovery.cjs');
 const { createReportArchive } = require('./report-archive.cjs');
 const { createWritingConfirmationDoc } = require('./writing-confirmation-doc.cjs');
@@ -113,15 +114,17 @@ function createApplication(config, { readEvidence = readEvidenceInWorker, clock 
     job, root: config.writingRoot, electronPath: config.electronPath, clientRoot: config.clientRoot,
     modelConfig: require('./codex-attempt.cjs').writingModelConfig({ config, store, job }), signal
   });
-  let selection, documentRecovery, reportArchive, writingConfirmationDoc, runner;
-  const groupFileSource = groupFileSourceFactory({store,config,preread,clock,assertOwnership:()=>runner.assertOwnership(),waitingCandidates:()=>documentRecovery?.waitingCandidates?.()??[],onReceipt:(receipt,meta)=>{selection?.queue(receipt,meta);documentRecovery?.queueReceipt(receipt,meta);}});
-  runner = createRunner({ store, config, workflow, preread, lark, write, clock,groupFileSource,
-    onReceipt: (receipt, meta) => { selection.queue(receipt, meta); documentRecovery.queueReceipt(receipt, meta); },
-    onSourceEdited: inboxId => selection.invalidateInbox(inboxId), onTick: async args => { await documentRecovery.tick(args); await reportArchive.tick(args); await writingConfirmationDoc.tick(args); } });
+  let selection, documentRecovery, reportArchive, writingConfirmationDoc, runner, prereadFeedback;
+  const groupFileSource = groupFileSourceFactory({store,config,preread,clock,assertOwnership:()=>runner.assertOwnership(),waitingCandidates:()=>[...new Map([...(documentRecovery?.waitingCandidates?.()??[]),...(prereadFeedback?.waitingCandidates?.()??[])].map(item=>[item.taskId,item])).values()],onReceipt:(receipt,meta)=>{selection?.queue(receipt,meta);documentRecovery?.queueReceipt(receipt,meta);}});
+  runner = createRunner({ store, config, workflow, preread, lark, write, clock,groupFileSource,renderStatusCard:config.prereadCardRelay?.enabled?input=>renderPrereadStatusCard(input):undefined,
+    onReceipt: (receipt, meta) => { selection.queue(receipt, meta); documentRecovery.queueReceipt(receipt, meta); prereadFeedback.queue(receipt,meta); },
+    onSourceEdited: inboxId => selection.invalidateInbox(inboxId), onTick: async args => { await prereadFeedback.tick(); await documentRecovery.tick(args); await reportArchive.tick(args); await writingConfirmationDoc.tick(args); await prereadFeedback.tick(); } });
   documentRecovery = documentRecoveryFactory({ store, config, clock, assertOwnership: () => runner.assertOwnership(), isSourceActive: job => !job.sourceInboxId || isSourceInboxActive(store, job.sourceInboxId) });
+  const renderPrereadStatusCard=config.prereadCardRelay?.enabled?input=>require(path.join(path.dirname(config.prereadCardRelay.scriptPath),'preread-lark-card.js')).buildFiveModuleStatusCard(input):undefined;
+  prereadFeedback = createPrereadFeedback({store,config,recovery:documentRecovery,preread,renderStatusCard:renderPrereadStatusCard,clock,assertOwnership:()=>runner.assertOwnership()});
   reportArchive = createReportArchive({ store, config, preread, clock, assertOwnership: () => runner.assertOwnership() });
   writingConfirmationDoc = createWritingConfirmationDoc({ store, config, clock, assertOwnership: () => runner.assertOwnership() });
-  selection = selectionFactory({ store, config, preread, clock, assertOwnership: () => runner.assertOwnership(), onReceipt: (receipt, meta) => documentRecovery.queueReceipt(receipt, meta) });
+  selection = selectionFactory({ store, config, preread, clock, assertOwnership: () => runner.assertOwnership(), onReceipt: (receipt, meta) => {documentRecovery.queueReceipt(receipt, meta);prereadFeedback.queue(receipt,meta);} });
   const handleCompanyMatchAction=async(value,event)=>{
     if(!preread||!['select','review'].includes(value.action))throw Error('company_match_action_invalid');
     const action={eventId:event.eventId,chatId:event.chatId,operatorId:event.actorId,sourceCardMessageId:event.messageId,action:value.action==='select'?'select_company':'review_company_match',taskId:value.taskId,runId:value.runId,documentVersion:value.documentVersion,companyId:value.companyId,companyProfileVersion:value.companyProfileVersion,scopeType:value.scopeType,scopeId:value.scopeId};
@@ -204,6 +207,15 @@ function createApplication(config, { readEvidence = readEvidenceInWorker, clock 
       if (!runner.acquire()) throw Error('runner_instance_active');
       fenced = true;
       try {
+        // Resume only today's persisted receipts, not the external receive operation.
+        // This fills gaps before a process restart without replaying historical projects.
+        const dayStart=Date.parse(new Date(clock()+8*3600000).toISOString().slice(0,10)+'T00:00:00+08:00');
+        for(const row of store.db.prepare('SELECT id,payload FROM inbox').all()){
+          const input=JSON.parse(row.payload);
+          if(!Number.isFinite(Number(input.createTime))||Number(input.createTime)<dayStart||!isSourceInboxActive(store,row.id))continue;
+          const receipt=store.get('radar-receipt:'+row.id);if(!receipt)continue;
+          documentRecovery.queueReceipt(receipt,{inboxId:row.id});prereadFeedback.queue(receipt,{inboxId:row.id});
+        }
         selection.refreshWaitingCards?.();
         cardSource.start();
         if (codexBridge) await codexBridge.start();
@@ -233,7 +245,7 @@ function createApplication(config, { readEvidence = readEvidenceInWorker, clock 
 if (require.main === module) {
   try {
     const app = createApplication(loadConfig());
-    app.start().then(() => console.log(JSON.stringify({ status: 'listening', ...app.readiness() }))).catch(() => { console.error('startup_failed'); process.exit(1); });
+    app.start().then(() => console.log(JSON.stringify({ status: 'listening', ...app.readiness() }))).catch(error => { console.error(JSON.stringify({time:new Date().toISOString(),status:'startup_failed',code:require('./runtime-diagnostics.cjs').safeFailureCode(error)})); process.exit(1); });
     let closing = false;
     for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, async () => { if (closing) return; closing = true; await app.close(); process.exit(0); });
   } catch { console.error('configuration_invalid'); process.exit(1); }

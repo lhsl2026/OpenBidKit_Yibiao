@@ -2,6 +2,14 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');
 const {buildDecisionBrief}=require('../decision-brief.cjs');
 
+test('uses current report owner and deadline in the concise card brief',()=>{
+ const binding={reportId:'report-1',reportVersion:'r4',documentVersion:1,checksum:'a'.repeat(64)};
+ const project={checksum:binding.checksum,input:{deadline:'',decisionFacts:{schemaVersion:1,binding,fields:{owner:{status:'confirmed',value:'台江县中等职业学校'},deadline:{status:'confirmed',value:'2026-11-03 09:30:00'}}},handoff:{task:{title:'测试'},snapshot:binding,requirements:[{id:'location',key:'地点',category:'basic',value:'采购人指定地点'}]}},assessment:{decision:'review',items:[]}};
+ const brief=buildDecisionBrief(project,{now:Date.parse('2026-10-12T12:00:00+08:00')});
+ assert.equal(brief.facts.find(f=>f.label==='招标人').value,'台江县中等职业学校');
+ assert.match(brief.deadline,/2026-11-03 09:30/);
+});
+
 test('missing business facts stay unverified instead of borrowing words from redline clauses',()=>{
  const requirements=[
   {id:'q-license',key:'资格要求',category:'qualification',value:'提供统一社会信用代码营业执照'},

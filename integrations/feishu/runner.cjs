@@ -10,7 +10,7 @@ const { canGenerateDraft } = require('./writing-policy.cjs');
 const { recoverWritingSource, stageVerifiedWritingSource } = require('./source-recovery.cjs');
 const { resolveSelectedCompany, isCurrentPersonnelScore, personnelScoreFailure } = require('./company-match-identity.cjs');
 
-function createRunner({ store, config, workflow, preread, lark, write, recoverSource, stageSource, onReceipt, onSourceEdited, onTick, groupFileSource, clock = Date.now }) {
+function createRunner({ store, config, workflow, preread, lark, write, recoverSource, stageSource, onReceipt, onSourceEdited, onTick, groupFileSource, renderStatusCard, clock = Date.now }) {
   const owner = randomUUID(), controller = new AbortController();
   let running = false, writingLane = null, acquired = false, lost = false, closing = false, renewal;
   const radarSource = require('./radar-source.cjs').createRadarSource({store,config,receive:receiveRadar,clock,assertOwnership,signal:controller.signal});
@@ -205,6 +205,10 @@ function createRunner({ store, config, workflow, preread, lark, write, recoverSo
             if(personnelScore)input.personnelScore=personnelScore;
             if(personnelScoreError)input.personnelScoreError=personnelScoreError;
             const project=workflow.ingest(input);
+            if(tenderRun?.engine==='five_module'&&String(tenderRun.documentVersion)===String(project.version)){
+              const statusKey='preread-run-status:'+project.id,previous=store.get(statusKey);
+              if(JSON.stringify(previous)!==JSON.stringify(tenderRun)){store.set(statusKey,tenderRun);if(tenderRun.manualReviewReason||previous?.manualReviewReason)store.touchCard(project.id,clock());}
+            }
             if(prereadRunIdentity){
               const identityKey='preread-run-identity:'+project.id,previous=store.get(identityKey);
               if(JSON.stringify(previous)!==JSON.stringify(prereadRunIdentity))store.set(identityKey,prereadRunIdentity);
@@ -231,7 +235,7 @@ function createRunner({ store, config, workflow, preread, lark, write, recoverSo
       const local = new Date(clock() + 8 * 3600000), day = local.toISOString().slice(0, 10);
       if (local.getUTCHours() >= config.summaryHour) store.enqueueSummary(day, buildSummary(day, store.listProjects(), store.countPendingWatches(config.companyId)));
       if (lark) {
-        const args = { store, client: lark, preread, mode: config.mode, chatId: config.chatId, allowedChats: config.allowedChats, forbiddenChats: config.forbiddenChats, clock, assertOwnership, revalidate };
+        const args = { store, client: lark, preread, mode: config.mode, chatId: config.chatId, allowedChats: config.allowedChats, forbiddenChats: config.forbiddenChats, clock, assertOwnership, revalidate, renderStatusCard };
         if(groupFileSource)await deliverGroupFileStatus(args);
         if (config.writingRoot) await deliverFiles({ ...args, root: config.writingRoot });
         await deliverOutbox(args);

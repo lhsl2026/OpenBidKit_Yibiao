@@ -58,7 +58,9 @@ function isNonBlockingDisclosure(requirement) {
 }
 
 function deadlineSummary(value, now = Date.now()) {
-  const timestamp = Date.parse(value);
+  const chinese = /^(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*(\d{1,2})\s*时\s*(\d{1,2})\s*分(?:\s*(\d{1,2})\s*秒)?$/u.exec(String(value??'').trim());
+  const normalized = chinese ? `${chinese[1]}-${chinese[2].padStart(2,'0')}-${chinese[3].padStart(2,'0')}T${chinese[4].padStart(2,'0')}:${chinese[5].padStart(2,'0')}:${(chinese[6]??'00').padStart(2,'0')}+08:00` : value;
+  const timestamp = Date.parse(normalized);
   if (!Number.isFinite(timestamp)) return '待核实';
   const date = new Date(timestamp);
   const display = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
@@ -121,9 +123,9 @@ function buildDecisionBrief(project, { now = Date.now() } = {}) {
     company: project.companyId ?? project.input?.companyId ?? '待核实',
     eligibility: verdictLabels[assessment.decision] ?? verdictLabels.review,
     commercial: '待测算（缺少完整成本、报价或竞争依据）',
-    deadline: deadlineSummary(project.input?.deadline, now),
+    deadline: deadlineSummary(fields?.deadline?.status === 'confirmed' ? fields.deadline.value : project.input?.deadline, now),
     facts: (() => {
-      const owner = basicFact(requirements, '招标人', /招标人|采购人/);
+      const owner = preferredFact(fields, 'owner', basicFact(requirements, '招标人', /招标人|采购人/));
       const budget = preferredFact(fields, 'budget', basicFact(requirements, '预算/最高限价', /预算|最高限价|控制价/));
       const duration = preferredFact(fields, 'duration', basicFact(requirements, '工期/服务期', /工期|服务期|交货期|交付期/, ['basic', 'contract', 'commercial']));
       const payment = preferredFact(fields, 'payment', basicFact(requirements, '付款条件', /付款|支付|结算/, ['basic', 'contract', 'commercial']));

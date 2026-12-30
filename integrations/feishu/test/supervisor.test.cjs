@@ -26,11 +26,14 @@ http.createServer((req,res)=>{let bad=false;try{bad=fs.readFileSync(process.env.
 const config=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
 if(config.failFirstStop){let calls=0;config.stopChild=async(...args)=>{fs.appendFileSync(config.stopAttemptFile,String(++calls)+'\\n');if(calls===1)throw Error('simulated_stop_uncertain');return api.stopVerified(...args);};}
 if(config.failFirstInspect){let calls=0;config.inspectProcess=async pid=>{fs.appendFileSync(config.inspectAttemptFile,String(++calls)+'\\n');if(calls===1)throw Error('simulated_identity_unavailable');return api.processIdentity(pid);};}
+if(config.observeHealthy){let calls=0;config.onHealthy=async()=>{fs.appendFileSync(config.healthyAttemptFile,String(++calls)+'\\n');if(calls===1)throw Error('notification_network_unavailable');};}
+if(config.blockHealthy){config.onHealthy=({signal})=>new Promise(resolve=>{fs.writeFileSync(config.healthyAttemptFile,'pending');signal.addEventListener('abort',resolve,{once:true});});}
+if(config.stopDuringStartup){config.stopRequested=()=>fs.existsSync(config.startupStopFile);config.inspectProcess=async pid=>{fs.writeFileSync(config.startupStopFile,'stop');return api.processIdentity(pid);};}
 delete config.failFirstStop;delete config.failFirstInspect;const supervisor=api.createSupervisor(config);
 supervisor.start().catch(()=>process.exit(1));
 `);
   const eventFile = path.join(root, 'events.jsonl'), badFile = path.join(root, 'bad-pid'), stopAttemptFile = path.join(root, 'stop-attempts'), inspectAttemptFile = path.join(root, 'inspect-attempts');
-  const config = { dataRoot: path.join(root, 'data'), entryPath: childPath, healthUrl: 'http://127.0.0.1:' + port + '/health', startupGraceMs: 70000, pollMs: 80, restartDelayMs: 80, probeTimeoutMs: 500, stopGraceMs: 5000, stopAttemptFile, inspectAttemptFile, ...options };
+  const config = { dataRoot: path.join(root, 'data'), entryPath: childPath, healthUrl: 'http://127.0.0.1:' + port + '/health', startupGraceMs: 70000, pollMs: 80, restartDelayMs: 80, probeTimeoutMs: 500, stopGraceMs: 5000, stopAttemptFile, inspectAttemptFile, startupStopFile:path.join(root,'startup.stop'),healthyAttemptFile:path.join(root,'healthy-attempts'), ...options };
   const configPath = path.join(root, 'config.json'); fs.writeFileSync(configPath, JSON.stringify(config));
   const processes = [];
   function launch() {
@@ -129,4 +132,21 @@ test('copied PID metadata from another data root cannot stop its live child usin
   fs.writeFileSync(path.join(second.config.dataRoot, 'supervisor.pid.json'), JSON.stringify(meta));
   second.launch(); await waitFor(() => second.events()[0]);
   assert.doesNotThrow(() => process.kill(meta.childPid, 0));
+});
+
+test('healthy supervision triggers recovery notices and a failed notice never restarts the service', { timeout: 20000 }, async t => {
+ const f=await fixture(t,{observeHealthy:true});const p=f.launch();await waitFor(()=>f.events()[0]);
+ await waitFor(()=>{try{return fs.readFileSync(f.config.healthyAttemptFile,'utf8').trim().split('\n').length>=2;}catch{return false;}},2500);
+ assert.equal(p.child.exitCode,null);assert.equal(f.events().length,1);
+});
+test('a pending recovery notification never blocks an intentional supervisor stop', {timeout:15000},async t=>{
+ const f=await fixture(t,{blockHealthy:true});const p=f.launch();await waitFor(()=>fs.existsSync(f.config.healthyAttemptFile));
+ const {requestControl}=require(supervisorPath);await requestControl(f.config.dataRoot,'stop');
+ await Promise.race([p.exit,new Promise((_,reject)=>{const timer=setTimeout(()=>reject(Error('notice_blocked_shutdown')),2500);timer.unref();})]);
+ assert.equal(p.child.exitCode,0);
+});
+test('a stop arriving before child PID metadata is published also stops that starting child',{timeout:15000},async t=>{
+ const f=await fixture(t,{stopDuringStartup:true});const p=f.launch();await waitFor(()=>fs.existsSync(f.config.startupStopFile));
+ await Promise.race([p.exit,new Promise((_,reject)=>{const timer=setTimeout(()=>reject(Error('startup_stop_ignored')),2500);timer.unref();})]);
+ assert.equal(p.child.exitCode,0);for(const event of f.events())assert.throws(()=>process.kill(event.pid,0));
 });

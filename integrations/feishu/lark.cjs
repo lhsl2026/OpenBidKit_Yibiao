@@ -1,9 +1,10 @@
 const fs=require('node:fs/promises');const path=require('node:path');
 const {buildCard,buildRelocatedCard}=require('./card.cjs');
-function createLarkClient({appId,appSecret,fetchImpl=fetch}){
+function createLarkClient({appId,appSecret,fetchImpl=fetch,signal}){
+  const requestSignal=ms=>signal?AbortSignal.any([signal,AbortSignal.timeout(ms)]):AbortSignal.timeout(ms);
   const base='https://open.feishu.cn/open-apis';let token='',expires=0,pending;
-  async function accessToken(){if(token&&Date.now()<expires)return token;if(pending)return pending;pending=(async()=>{const r=await fetchImpl(base+'/auth/v3/tenant_access_token/internal',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({app_id:appId,app_secret:appSecret}),signal:AbortSignal.timeout(20000),redirect:'error'});const j=await r.json();if(!r.ok||j.code!==0||!j.tenant_access_token)throw new Error('lark_auth_failed');token=j.tenant_access_token;expires=Date.now()+Math.max(1,(j.expire??3600)-120)*1000;return token;})();try{return await pending;}finally{pending=null;}}
-  async function request(endpoint,method,body){const auth=await accessToken();const form=body instanceof FormData;const r=await fetchImpl(base+endpoint,{method,headers:{authorization:'Bearer '+auth,...(!form?{'content-type':'application/json'}:{})},body:form?body:JSON.stringify(body),signal:AbortSignal.timeout(form?120000:20000),redirect:'error'});let j;try{j=await r.json();}catch{throw new Error('lark_response_invalid');}if(!r.ok||j.code!==0){if(r.status===401||[99991663,99991664,99991668].includes(j.code)){token='';expires=0;}throw new Error('lark_request_failed');}return j.data??j;}
+  async function accessToken(){if(token&&Date.now()<expires)return token;if(pending)return pending;pending=(async()=>{const r=await fetchImpl(base+'/auth/v3/tenant_access_token/internal',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({app_id:appId,app_secret:appSecret}),signal:requestSignal(20000),redirect:'error'});const j=await r.json();if(!r.ok||j.code!==0||!j.tenant_access_token)throw new Error('lark_auth_failed');token=j.tenant_access_token;expires=Date.now()+Math.max(1,(j.expire??3600)-120)*1000;return token;})();try{return await pending;}finally{pending=null;}}
+  async function request(endpoint,method,body){const auth=await accessToken();const form=body instanceof FormData;const r=await fetchImpl(base+endpoint,{method,headers:{authorization:'Bearer '+auth,...(!form?{'content-type':'application/json'}:{})},body:form?body:JSON.stringify(body),signal:requestSignal(form?120000:20000),redirect:'error'});let j;try{j=await r.json();}catch{throw new Error('lark_response_invalid');}if(!r.ok||j.code!==0){if(r.status===401||[99991663,99991664,99991668].includes(j.code)){token='';expires=0;}throw new Error('lark_request_failed');}return j.data??j;}
   return {
     async sendCard(chatId,card,uuid){const data=await request('/im/v1/messages?receive_id_type=chat_id','POST',{receive_id:chatId,msg_type:'interactive',content:JSON.stringify(card),uuid});if(!data.message_id)throw new Error('lark_message_missing');return data.message_id;},
     updateCard:(id,card)=>request('/im/v1/messages/'+encodeURIComponent(id),'PATCH',{content:JSON.stringify(card)}),
@@ -82,7 +83,7 @@ async function assertProjectCardScope(client,messageId,chatId){
  const exact=messages.some(message=>message?.messageId===messageId&&message?.chatId===chatId&&message?.messageType==='interactive'&&typeof message.content==='string'&&message.content.trim()&&!message.deleted);
  if(!exact)throw new Error(messages.some(message=>message?.messageId===messageId&&message?.chatId!==chatId)?'card_scope_mismatch':'card_scope_unverified');
 }
-async function deliverOutbox({store,client,mode,chatId,allowedChats=[],forbiddenChats=[],clock=Date.now,assertOwnership=()=>{},revalidate=id=>store.getProject(id)}){
+async function deliverOutbox({store,client,mode,chatId,allowedChats=[],forbiddenChats=[],clock=Date.now,assertOwnership=()=>{},revalidate=id=>store.getProject(id),renderStatusCard}){
   if(!['test','production'].includes(mode)||!chatId||!allowedChats.includes(chatId)||forbiddenChats.includes(chatId))return;
   for(const row of store.listOutbox(clock())){
     assertOwnership();
@@ -107,9 +108,26 @@ async function deliverOutbox({store,client,mode,chatId,allowedChats=[],forbidden
     if(stream&&!messageId)store.attemptStream(stream.id,clock());
     try{
       const cardFor=project=>{
+        const run=store.get('preread-run-status:'+project.id);
+        const source=store.get('preread-source-archive:'+project.taskId);let sourceUrl=project.input.sourceUrl;
+        if(source?.status==='verified'&&source.taskId===project.taskId&&source.chatId===chatId&&String(source.documentVersion)===String(project.version)&&sameChecksum(source.checksum,project.checksum)){
+          try{const url=new URL(source.url);if(url.protocol==='https:'&&!url.username&&!url.password&&!url.port&&!url.search&&!url.hash&&/(^|\.)(feishu\.cn|larksuite\.com)$/.test(url.hostname)&&/^[A-Za-z0-9_-]+$/.test(source.token??'')&&url.pathname==='/file/'+source.token)sourceUrl=url.href;}catch{}
+        }
+        const sourceButton=()=>({tag:'button',type:'default',text:{tag:'plain_text',content:'招标原文件'},behaviors:[{type:'open_url',default_url:sourceUrl}]});
+        if(renderStatusCard&&run?.engine==='five_module'&&run.manualReviewReason&&String(run.documentVersion)===String(project.version)&&!project.input?.handoff?.superseded){
+          const rendered=renderStatusCard({project:{title:project.input.handoff.task.title},engineRun:run,idempotencyKey:row.id}).card;
+          const links=[];
+          if(project.input.reportUrl)links.push({tag:'button',type:'default',text:{tag:'plain_text',content:'阶段性报告（未完成）'},behaviors:[{type:'open_url',default_url:project.input.reportUrl}]});
+          if(sourceUrl)links.push(sourceButton());
+          if(links.length)rendered.body.elements.push({tag:'column_set',flex_mode:'none',columns:[{tag:'column',width:'weighted',weight:1,elements:links}]});
+          return rendered;
+        }
         const writing=store.listWriting().find(w=>w.project_id===project.id);
         if(writing?.result?.confirmation?.challenge)writing.confirmationPublished=Boolean(store.get('confirmationPublished:'+writing.result.confirmation.challenge));
-        return buildCard(project,writing,store.get('cardPage:'+project.id)||0,{companyMatchReview:store.get('company-match-review:'+project.id)});
+        const card=buildCard(project,writing,store.get('cardPage:'+project.id)||0,{companyMatchReview:store.get('company-match-review:'+project.id)});
+        // Display-only link: do not alter the project input used to sign callbacks.
+        if(sourceUrl&&sourceUrl!==project.input.sourceUrl)card.body.elements.push({tag:'column_set',flex_mode:'none',columns:[{tag:'column',width:'weighted',weight:1,elements:[sourceButton()]}]});
+        return card;
       };
       const card=p?cardFor(p):JSON.parse(row.payload);
       assertOwnership();

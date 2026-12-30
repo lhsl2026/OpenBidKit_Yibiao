@@ -6,6 +6,14 @@ const taskId='11111111-1111-1111-1111-111111111111',actionId='22222222-2222-2222
 const sourceUrl='https://ggzy.guizhou.gov.cn/tradeInfo/detailHtml?metaId=123456';
 const project={title:'A项目采购',officialUrl:sourceUrl,sourceMessageId:'om_daily'};const result={status:'triggered',taskId,acquisition:{status:'waiting_upload',errorCode:'complete_tender_document_missing',actionId}};
 const receipt={status:'processed',messageId:'om_daily',projects:[project],results:[result]};
+test('source unavailable and download failure still enter the supported official recovery path',t=>{
+ const {recovery}=setup(t);
+ for(const errorCode of ['source_unavailable','download_failed']){
+  assert.equal(recovery.queueReceipt({...receipt,results:[{...result,acquisition:{...result.acquisition,errorCode}}]}).length,1);
+ }
+ assert.equal(recovery.list().length,1);
+ assert.equal(recovery.queueReceipt({...receipt,results:[{...result,acquisition:{...result.acquisition,errorCode:'login_required'}}]}).length,0);
+});
 function setup(t,overrides={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'bid-doc-recovery-')),store=createStore(':memory:');t.after(()=>{store.close();fs.rmSync(root,{recursive:true,force:true});});
  const calls={download:0,upload:0,sign:0,attach:0};let body;
@@ -40,6 +48,13 @@ test('unknown attachment response reconciles by checksum and never repeats POST'
  recovery.queueReceipt(receipt);await recovery.tick();await recovery.tick();await recovery.tick();
  assert.equal(calls.attach,1);assert.equal(recovery.list()[0].stage,'reconciling');assert.equal(recovery.list()[0].error,'document_attach_unknown');
  await make().tick();assert.equal(calls.attach,1);assert.equal(reconcileCalls,1);assert.equal(recovery.list()[0].stage,'attached');assert.equal(recovery.list()[0].documentId,'reconciled-document');assert.equal(store.get('document-source:'+taskId).sha256,sha256);
+});
+test('an explicit waiting-upload receipt stops with its real error, without reconciliation or repeated writes',async t=>{
+ let reconciled=0;
+ const {recovery,calls,make}=setup(t,{attach:async()=>{calls.attach++;return {acquisition:{status:'waiting_upload',errorCode:'source_unavailable',actionId},report:null};},reconcile:async()=>{reconciled++;return null;}});
+ recovery.queueReceipt(receipt);await recovery.tick();await recovery.tick();await recovery.tick();await make().tick();
+ assert.equal(recovery.list()[0].stage,'manual');assert.equal(recovery.list()[0].error,'source_unavailable');
+ assert.equal(recovery.list()[0].remotePath,'/stored.pdf');assert.equal(calls.attach,1);assert.equal(calls.upload,1);assert.equal(reconciled,0);
 });
 test('source checksum failure and source edits block uploads without leaking provider errors',async t=>{
  let active=true;const {recovery,calls,root}=setup(t,{isSourceActive:()=>active});recovery.queueReceipt(receipt);await recovery.tick();active=false;await recovery.tick();assert.equal(calls.upload,0);assert.equal(recovery.list()[0].error,'document_source_edited');

@@ -56,7 +56,8 @@ function paymentFact(rows) {
       + (/验收|签订|交货|进场|运行/u.test(text) ? 10 : 0)
       - (/综合报价|估算错误|不另付/u.test(text) ? 40 : 0);
   };
-  const candidates = rows.filter(item => /付款方式|付款条件|支付|预付|尾款|进度款|结算/u.test(textOf(item)));
+  const candidates = rows.filter(item => /付款方式|付款条件|支付|预付|尾款|进度款|结算/u.test(textOf(item)) &&
+    (!/违约金|赔偿|罚款/u.test(textOf(item)) || /付款方式|付款条件|预付款|进度款|尾款/u.test(textOf(item))));
   const row = [...candidates].sort((left, right) => rank(right) - rank(left))[0];
   return row ? fact(valueOf(row), row.evidence) : { ...MISSING };
 }
@@ -86,6 +87,8 @@ function extractDecisionFacts(knowledge, binding) {
     schemaVersion: 1,
     binding: { ...binding },
     fields: {
+      owner: usableBasic(knowledge?.basicInformation?.ownerName) ? fact(knowledge.basicInformation.ownerName.value, knowledge.basicInformation.ownerName.evidence) : { ...MISSING },
+      deadline: usableBasic(knowledge?.basicInformation?.bidDeadline) ? fact(knowledge.basicInformation.bidDeadline.value, knowledge.basicInformation.bidDeadline.evidence) : { ...MISSING },
       budget: budgetFact(knowledge, rows),
       duration: clauseFact(knowledge, rows, 'duration', /合同履行期限|合同履约期限|履约期限|工期|服务期|交付期|交货期|供货期/u, /投标有效期|质保期|保修期/u),
       payment: paymentFact(rows),
